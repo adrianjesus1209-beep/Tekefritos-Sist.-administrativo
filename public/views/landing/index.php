@@ -6,10 +6,10 @@
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Teke'fritos — Sabor venezolano en un solo lugar</title>
-    <link rel="stylesheet" href="public/css/estilos.css">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link rel="icon" type="image/webp" href="data:image/webp;base64,<?php echo base64_encode(file_get_contents(__DIR__ . '/../../img/Logo.webp')); ?>">
+    <link rel="stylesheet" href="public/css/estilos.css?v=3">
+    <link rel="stylesheet" href="public/vendor/bootstrap-icons/bootstrap-icons.min.css">
+    <link href="public/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="icon" type="image/webp" href="data:image/webp;base64,<?php echo base64_encode(file_get_contents(__DIR__ . '/../../img/logo-circular.webp')); ?>">
 </head>
 
 <body class="body-landing">
@@ -17,7 +17,7 @@
 <header class="barra-superior navbar-landing-unificada">
     <div class="logo-contenedor">
         <a href="index.php" class="logo-enlace">
-            <img src="public/img/Logo.webp" alt="Teke'fritos" class="logo-imagen">
+            <img src="public/img/logo-circular.webp" alt="Teke'fritos" class="logo-imagen">
         </a>
     </div>
 
@@ -125,7 +125,7 @@
         </div>
         <div class="productos-grid" id="productosGrid">
             <?php
-            $res_productos = Database::query("SELECT p.*, c.nombre as categoria_nombre FROM productos p LEFT JOIN categorias c ON p.categoria_id = c.id WHERE p.estado = 'Disponible' ORDER BY p.fecha_creacion DESC");
+            $res_productos = Database::query("SELECT p.*, c.name as category_name FROM products p LEFT JOIN categories c ON p.category_id = c.id WHERE p.status = 'Disponible' ORDER BY p.created_at DESC");
             $resultado = Database::getResult($res_productos);
             $total = 0;
             $productos = [];
@@ -137,16 +137,16 @@
             $total = count($productos);
             foreach ($productos as $i => $prod):
                 $oculto = $i >= 6 ? 'producto-oculto' : '';
-                $img_src = $prod['imagen'] && $prod['imagen'] !== 'placeholder.png'
-                    ? 'public/uploads/productos/' . $prod['imagen']
+                $img_src = $prod['image'] && $prod['image'] !== 'placeholder.png'
+                    ? 'public/uploads/productos/' . $prod['image']
                     : 'public/img/masa-tequenos.png';
             ?>
                 <div class="producto-tarjeta <?php echo $oculto; ?>">
-                    <img src="<?php echo $img_src; ?>" alt="<?php echo htmlspecialchars($prod['nombre']); ?>" class="producto-imagen" onerror="this.src='public/img/masa-tequenos.png'">
+                    <img src="<?php echo $img_src; ?>" alt="<?php echo htmlspecialchars($prod['name']); ?>" class="producto-imagen" onerror="this.src='public/img/masa-tequenos.png'">
                     <div class="producto-cuerpo">
-                        <h3 class="producto-nombre"><?php echo htmlspecialchars($prod['nombre']); ?></h3>
-                        <p class="producto-descripcion"><?php echo htmlspecialchars($prod['descripcion'] ?: 'Sabor artesanal garantizado.'); ?></p>
-                        <p class="producto-precio">Bs. <?php echo number_format($prod['precio'], 2); ?> / <?php echo htmlspecialchars($prod['categoria_nombre'] ?? '') == 'Bebidas' ? 'unidad' : 'kg'; ?></p>
+                        <h3 class="producto-nombre"><?php echo htmlspecialchars($prod['name']); ?></h3>
+                        <p class="producto-descripcion"><?php echo htmlspecialchars($prod['description'] ?: 'Sabor artesanal garantizado.'); ?></p>
+                        <p class="producto-precio">Bs. <?php echo number_format($prod['price'], 2); ?> / <?php echo htmlspecialchars($prod['category_name'] ?? '') == 'Bebidas' ? 'unidad' : 'kg'; ?></p>
                     </div>
                 </div>
             <?php endforeach; if ($total === 0): ?>
@@ -179,7 +179,7 @@
     </div>
 </section>
 
-<section class="seccion-institucional" style="background:#f8fafc; text-align:center;">
+<section class="seccion-institucional" style="background:var(--bg-gris-suave); text-align:center;">
     <div class="contenedor-institucional">
         <div class="texto-centrado esp-bajo-2">
             <span class="subtitulo-seccion">En plena accion</span>
@@ -189,9 +189,9 @@
         
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); max-width: 1200px; margin: 0 auto; gap: 20px;">
             <!-- Video 1 -->
-            <div style="border-radius: 12px; overflow: hidden; box-shadow: 0 10px 25px rgba(0,0,0,0.1); border: 1px solid #e2e8f0; background: #fff;">
-                <div style="padding: 12px 15px; font-weight: 700; color: #1e293b; font-size: 1.1rem; border-bottom: 1px solid #e2e8f0;">
-                    <i class="bi bi-play-circle text-danger me-2"></i>Masas de Tequeños
+            <div style="border-radius: 12px; overflow: hidden; box-shadow: 0 10px 25px rgba(0,0,0,0.08); border: 1px solid var(--color-borde); background: #fff;">
+                <div style="padding: 12px 15px; font-weight: 700; color: var(--color-texto); font-size: 1.1rem; border-bottom: 1px solid var(--color-borde);">
+                    <i class="bi bi-play-circle me-2" style="color:var(--color-primario);"></i>Masas de Tequeños
                 </div>
                 <video playsinline onclick="this.paused ? this.play() : this.pause(); this.setAttribute('controls', 'controls');" onmouseleave="this.removeAttribute('controls')" onmouseenter="this.setAttribute('controls', 'controls')" style="width: 100%; height: auto; display: block; aspect-ratio: 16/9; background: #000; cursor: pointer;">
                     <source src="public/video/video1.mp4" type="video/mp4">
@@ -200,9 +200,9 @@
             </div>
             
             <!-- Video 2 -->
-            <div style="border-radius: 12px; overflow: hidden; box-shadow: 0 10px 25px rgba(0,0,0,0.1); border: 1px solid #e2e8f0; background: #fff;">
-                <div style="padding: 12px 15px; font-weight: 700; color: #1e293b; font-size: 1.1rem; border-bottom: 1px solid #e2e8f0;">
-                    <i class="bi bi-play-circle text-danger me-2"></i>Masas de Pastelitos
+            <div style="border-radius: 12px; overflow: hidden; box-shadow: 0 10px 25px rgba(0,0,0,0.08); border: 1px solid var(--color-borde); background: #fff;">
+                <div style="padding: 12px 15px; font-weight: 700; color: var(--color-texto); font-size: 1.1rem; border-bottom: 1px solid var(--color-borde);">
+                    <i class="bi bi-play-circle me-2" style="color:var(--color-primario);"></i>Masas de Pastelitos
                 </div>
                 <video playsinline onclick="this.paused ? this.play() : this.pause(); this.setAttribute('controls', 'controls');" onmouseleave="this.removeAttribute('controls')" onmouseenter="this.setAttribute('controls', 'controls')" style="width: 100%; height: auto; display: block; aspect-ratio: 16/9; background: #000; cursor: pointer;">
                     <source src="public/video/video2.mp4" type="video/mp4">
@@ -211,9 +211,9 @@
             </div>
 
             <!-- Video 3 -->
-            <div style="border-radius: 12px; overflow: hidden; box-shadow: 0 10px 25px rgba(0,0,0,0.1); border: 1px solid #e2e8f0; background: #fff;">
-                <div style="padding: 12px 15px; font-weight: 700; color: #1e293b; font-size: 1.1rem; border-bottom: 1px solid #e2e8f0;">
-                    <i class="bi bi-play-circle text-danger me-2"></i>Fritura y Preparados
+            <div style="border-radius: 12px; overflow: hidden; box-shadow: 0 10px 25px rgba(0,0,0,0.08); border: 1px solid var(--color-borde); background: #fff;">
+                <div style="padding: 12px 15px; font-weight: 700; color: var(--color-texto); font-size: 1.1rem; border-bottom: 1px solid var(--color-borde);">
+                    <i class="bi bi-play-circle me-2" style="color:var(--color-primario);"></i>Fritura y Preparados
                 </div>
                 <video playsinline onclick="this.paused ? this.play() : this.pause(); this.setAttribute('controls', 'controls');" onmouseleave="this.removeAttribute('controls')" onmouseenter="this.setAttribute('controls', 'controls')" style="width: 100%; height: auto; display: block; aspect-ratio: 16/9; background: #000; cursor: pointer;">
                     <source src="public/video/video3.mp4" type="video/mp4">
@@ -261,13 +261,13 @@
         <div class="cta-whatsapp">
             <?php
             $wa_cta_val = '#';
-            $wa_cta_res = Database::query("SELECT valor FROM sistema_config WHERE clave = 'social_whatsapp'");
+            $wa_cta_res = Database::query("SELECT config_value FROM system_config WHERE config_key = 'social_whatsapp'");
             if ($wa_cta_res) {
                 $wa_datos = Database::getResult($wa_cta_res);
                 if ($wa_datos && mysqli_num_rows($wa_datos) > 0) {
                     $fila = mysqli_fetch_assoc($wa_datos);
-                    if (!empty(trim($fila['valor']))) {
-                        $wa_cta_val = "https://wa.me/" . preg_replace('/[^0-9]/', '', $fila['valor']);
+                    if (!empty(trim($fila['config_value']))) {
+                        $wa_cta_val = "https://wa.me/" . preg_replace('/[^0-9]/', '', $fila['config_value']);
                     }
                 }
             }

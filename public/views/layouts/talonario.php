@@ -34,12 +34,12 @@ $titulo = $esNota ? 'Nota de Entrega' : 'Factura';
             background: white; border-bottom: 1px solid #cbd5e1;
             padding: 8px 20px; display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
         }
-        .toolbar-title { font-weight: 700; font-size: 0.9rem; color: #dc3545; margin-right: auto; }
+        .toolbar-title { font-weight: 700; font-size: 0.9rem; color: #15803d; margin-right: auto; }
         .toolbar .btn { font-size: 0.8rem; padding: 6px 14px; cursor: pointer; text-decoration: none; }
         .btn-outline-secondary { background: transparent; color: #475569; border: 1px solid #cbd5e1; border-radius: 4px; }
         .btn-outline-secondary:hover { background: #f1f5f9; }
-        .btn-danger { background: #dc3545; color: #fff; border: 1px solid #dc3545; border-radius: 4px; }
-        .btn-danger:hover { background: #bb2d3b; }
+        .btn-danger { background: #16a34a; color: #fff; border: 1px solid #16a34a; border-radius: 4px; font-weight: 600; }
+        .btn-danger:hover { background: #15803d; border-color: #15803d; }
         #msg-accion { font-size: 0.75rem; color: #64748b; margin-left: 8px; }
 
         /* ── CONTENEDOR FACTURA ── */
@@ -258,7 +258,7 @@ $titulo = $esNota ? 'Nota de Entrega' : 'Factura';
             flex: 1; padding: 7px 12px; font-size: 12px; border: 1px solid #cbd5e1; background: #f8fafc; color: #475569; border-radius: 4px; cursor: pointer;
         }
         .modal-clave-btn-ok {
-            flex: 1; padding: 7px 12px; font-size: 12px; border: 1px solid #dc3545; background: #dc3545; color: white; border-radius: 4px; font-weight: bold; cursor: pointer;
+            flex: 1; padding: 7px 12px; font-size: 12px; border: 1px solid #16a34a; background: #16a34a; color: white; border-radius: 4px; font-weight: bold; cursor: pointer;
         }
     </style>
 </head>
@@ -287,7 +287,7 @@ $titulo = $esNota ? 'Nota de Entrega' : 'Factura';
 
     <!-- ═══════════ EMISOR ═══════════ -->
 <?php if ($esNota):
-$logoDataPng = base64_encode(file_get_contents(__DIR__ . '/../../../public/img/Logo.webp'));
+$logoDataPng = base64_encode(file_get_contents(__DIR__ . '/../../../public/img/logo-circular.webp'));
 $logoMime = 'image/webp';
 ?>
 <?php if (!empty($modo_pdf)): ?>
@@ -334,7 +334,7 @@ $logoMime = 'image/webp';
     <!-- ═══════════ HEADER FACTURA: estilo archivo definitivo ═══════════ -->
     <div class="row align-items-center g-0">
         <div class="col-3 logo-box">
-            <img src="public/img/logo_talonario.png" alt="Teke'Fritos" class="logo-img">
+            <img src="public/img/logo-circular.webp" alt="Teke'Fritos" class="logo-img">
         </div>
         <div class="col-5 text-center header-center">
             <h1>Vicente Santorsola Pluchino</h1>

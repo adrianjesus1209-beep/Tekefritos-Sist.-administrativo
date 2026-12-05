@@ -34,14 +34,14 @@ SISTEMA TEKE'FRITOS — FOOTER UNIFICADO
                 <h4>Siguenos</h4>
                 <?php
                 // Obtener configuracion de las redes directamente de la BD (si se ha configurado)
-                $redes_res = Database::query("SELECT clave, valor FROM sistema_config WHERE clave IN ('social_whatsapp', 'social_instagram', 'social_facebook', 'social_tiktok')");
+                $redes_res = Database::query("SELECT config_key, config_value FROM system_config WHERE config_key IN ('social_whatsapp', 'social_instagram', 'social_facebook', 'social_tiktok')");
                 $r_footer = ['social_whatsapp' => '#', 'social_instagram' => '#', 'social_facebook' => '#', 'social_tiktok' => '#'];
                 if ($redes_res) {
                     $r_datos = Database::getResult($redes_res);
                     if ($r_datos && mysqli_num_rows($r_datos) > 0) {
                         while($f_row = mysqli_fetch_assoc($r_datos)) {
-                            if(!empty(trim($f_row['valor']))) {
-                                $r_footer[$f_row['clave']] = trim($f_row['valor']);
+                            if(!empty(trim($f_row['config_value']))) {
+                                $r_footer[$f_row['config_key']] = trim($f_row['config_value']);
                             }
                         }
                     }
@@ -71,14 +71,7 @@ SISTEMA TEKE'FRITOS — FOOTER UNIFICADO
 </footer>
 
 <!-- Scripts Globales -->
-<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
-<script src="https://unpkg.com/lucide@latest"></script>
-<script>
-    // Inicializar iconos de Lucide si estan presentes
-    if (typeof lucide !== 'undefined') {
-        lucide.createIcons();
-    }
-</script>
+<script src="public/vendor/bootstrap/js/bootstrap.bundle.min.js"></script>
 
 </body>
 </html>

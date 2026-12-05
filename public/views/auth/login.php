@@ -16,33 +16,33 @@
         <div class="tarjeta">
             <div class="texto-centrado esp-bajo-2">
                 <a href="index.php" title="Teke'fritos" class="d-inline-block text-decoration-none">
-                    <img src="public/img/Logo.webp" alt="Teke'fritos" class="logo-login" style="max-height: 85px; width: auto; margin: 0 auto 1.25rem; display: block; filter: drop-shadow(0 2px 8px rgba(0,0,0,0.08));">
+                    <img src="public/img/logo-circular.webp" alt="Teke'fritos" class="logo-login" style="max-height: 85px; width: auto; margin: 0 auto 1.25rem; display: block; filter: drop-shadow(0 2px 8px rgba(0,0,0,0.08));">
                 </a>
-                <h2 class="titulo-primario titulo-mediano">Iniciar sesion</h2>
+                <h2 class="titulo-primario titulo-mediano">Iniciar sesión</h2>
             </div>
 
             <form action="index.php?action=login" method="POST" id="form-login" novalidate>
                 <div class="campo-grupo">
-                    <label for="correo" class="campo-etiqueta">Correo electronico</label>
+                    <label for="correo" class="campo-etiqueta">Correo electrónico</label>
                     <input type="email" id="correo" name="correo" value="<?php echo htmlspecialchars($correo ?? ''); ?>"
                         class="campo-entrada" placeholder="ejemplo@tekefritos.com" required autocomplete="username">
                 </div>
                 <div class="campo-grupo">
-                    <label for="clave" class="campo-etiqueta">Contrasena</label>
+                    <label for="clave" class="campo-etiqueta">Contraseña</label>
                     <div class="input-icono-wrapper">
                         <input type="password" id="clave" name="clave"
-                            class="campo-entrada" placeholder="Ingresa tu contrasena" required autocomplete="current-password">
-                        <button type="button" class="toggle-password" onclick="togglePassword('clave', this)" tabindex="-1" aria-label="Mostrar u ocultar contrasena">
+                            class="campo-entrada" placeholder="Ingresa tu contraseña" required autocomplete="current-password">
+                        <button type="button" class="toggle-password" onclick="togglePassword('clave', this)" tabindex="-1" aria-label="Mostrar u ocultar contraseña">
                             <i class="bi bi-eye"></i>
                         </button>
                     </div>
                 </div>
                 <div class="campo-grupo-grande">
-                    <label for="verificar_clave" class="campo-etiqueta">Verificar contrasena</label>
+                    <label for="verificar_clave" class="campo-etiqueta">Verificar contraseña</label>
                     <div class="input-icono-wrapper">
                         <input type="password" id="verificar_clave" name="verificar_clave"
-                            class="campo-entrada" placeholder="Verificar contrasena" required autocomplete="new-password">
-                        <button type="button" class="toggle-password" onclick="togglePassword('verificar_clave', this)" tabindex="-1" aria-label="Mostrar u ocultar verificacion de contrasena">
+                            class="campo-entrada" placeholder="Verificar contraseña" required autocomplete="new-password">
+                        <button type="button" class="toggle-password" onclick="togglePassword('verificar_clave', this)" tabindex="-1" aria-label="Mostrar u ocultar verificación de contraseña">
                             <i class="bi bi-eye"></i>
                         </button>
                     </div>
@@ -103,7 +103,7 @@ document.addEventListener('DOMContentLoaded', function() {
         if (!val2) {
             e.preventDefault();
             mensaje.style.display = 'block';
-            mensaje.innerHTML = '<span class="text-danger fw-medium"><i class="bi bi-exclamation-circle-fill me-1"></i> Debe verificar la contrasena ingresando la misma.</span>';
+            mensaje.innerHTML = '<span class="text-danger fw-medium"><i class="bi bi-exclamation-circle-fill me-1"></i> Debe verificar la contraseña ingresando la misma.</span>';
             verificarClave.style.borderColor = '#dc3545';
             verificarClave.focus();
             return;
@@ -112,7 +112,7 @@ document.addEventListener('DOMContentLoaded', function() {
         if (val1 !== val2) {
             e.preventDefault();
             mensaje.style.display = 'block';
-            mensaje.innerHTML = '<span class="text-danger fw-medium"><i class="bi bi-exclamation-circle-fill me-1"></i> Las contrasenas no coinciden.</span>';
+            mensaje.innerHTML = '<span class="text-danger fw-medium"><i class="bi bi-exclamation-circle-fill me-1"></i> Las contraseñas no coinciden.</span>';
             verificarClave.style.borderColor = '#dc3545';
             verificarClave.focus();
             return;

@@ -1,4 +1,7 @@
 <?php
+// ============================================================
+// MODULO: CONEXION A BASE DE DATOS (MySQL - tekefritos)
+// ============================================================
 
 class Database {
     private static ?\mysqli $conexion = null;

@@ -1,4 +1,7 @@
 <?php
+// ============================================================
+// MODULO: TASAS DE CAMBIO BCV (USD / EUR con cache local)
+// ============================================================
 
 class DivisasHelper {
     private const CACHE_FILE = __DIR__ . '/../../tmp/tasas_bcv.json';

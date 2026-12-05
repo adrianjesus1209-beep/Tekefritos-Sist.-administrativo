@@ -3,6 +3,9 @@
 use Dompdf\Dompdf;
 
 class AdminController {
+    // ============================================================
+    // MODULO: PANEL PRINCIPAL Y DASHBOARD (Inicio + Auto-Sync BCV)
+    // ============================================================
     public static function handle() {
         Session::redirectIfNotAdmin();
         Session::start();
@@ -11,10 +14,10 @@ class AdminController {
         $tasa_cambio = $tasas['usd'];
 
         // Carga unificada de configuraciones del sistema
-        $config_res = Database::query("SELECT clave, valor FROM sistema_config WHERE clave IN ('tasa_iva', 'social_whatsapp', 'social_instagram', 'social_facebook', 'social_tiktok', 'tasa_sync_anterior')");
+        $config_res = Database::query("SELECT config_key, config_value FROM system_config WHERE config_key IN ('tasa_iva', 'social_whatsapp', 'social_instagram', 'social_facebook', 'social_tiktok', 'tasa_sync_anterior')");
         $configs = [];
         foreach (Database::fetchAll($config_res) as $cfg) {
-            $configs[$cfg['clave']] = $cfg['valor'];
+            $configs[$cfg['config_key']] = $cfg['config_value'];
         }
 
         $tasa_iva = isset($configs['tasa_iva']) ? floatval($configs['tasa_iva']) : 0;
@@ -30,22 +33,22 @@ class AdminController {
         $precios_sincronizados = false;
         if ($sync_anterior > 0 && abs($sync_anterior - $tasa_cambio) > 0.01) {
             if ($tasa_cambio < $sync_anterior * 0.5) {
-                self::logBitacora('Auto-sync', "Omitido: tasa Bs.$tasa_cambio es sospechosa vs anterior Bs.$sync_anterior", 'sistema_config');
+                self::logBitacora('Auto-sync', "Omitido: tasa Bs.$tasa_cambio es sospechosa vs anterior Bs.$sync_anterior", 'system_config');
             } else {
                 $db = Database::getConnection();
                 mysqli_begin_transaction($db);
                 try {
-                    Database::query("UPDATE productos SET precio = ROUND(precio_usd * ?, 2), costo = ROUND(costo_usd * ?, 2) WHERE precio_usd > 0 OR costo_usd > 0", [$tasa_cambio, $tasa_cambio]);
-                    Database::query("UPDATE sistema_config SET valor = ? WHERE clave = 'tasa_sync_anterior'", [(string)$tasa_cambio]);
+                    Database::query("UPDATE products SET price = ROUND(price_usd * ?, 2), cost = ROUND(cost_usd * ?, 2) WHERE price_usd > 0 OR cost_usd > 0", [$tasa_cambio, $tasa_cambio]);
+                    Database::query("UPDATE system_config SET config_value = ? WHERE config_key = 'tasa_sync_anterior'", [(string)$tasa_cambio]);
                     mysqli_commit($db);
                     $precios_sincronizados = true;
                 } catch (Exception $e) {
                     mysqli_rollback($db);
-                    self::logBitacora('Auto-sync', "Error en transacción: " . $e->getMessage(), 'sistema_config');
+                    self::logBitacora('Auto-sync', "Error en transacción: " . $e->getMessage(), 'system_config');
                 }
             }
         } elseif ($sync_anterior == 0) {
-            Database::query("UPDATE sistema_config SET valor = ? WHERE clave = 'tasa_sync_anterior'", [(string)$tasa_cambio]);
+            Database::query("UPDATE system_config SET config_value = ? WHERE config_key = 'tasa_sync_anterior'", [(string)$tasa_cambio]);
         }
 
         $vista = $_GET['vista'] ?? 'Inicio';
@@ -69,35 +72,35 @@ class AdminController {
 
         self::procesarAcciones($vista, $rol_usuario);
 
-        $total_productos = Database::fetchColumn("SELECT COUNT(*) FROM productos");
-        $ventas_totales = Database::fetchColumn("SELECT COALESCE(SUM(total),0) FROM pedidos WHERE estado='Completado'");
-        $res_alertas_productos = Database::query("SELECT nombre, stock, stock_minimo FROM productos WHERE stock < stock_minimo AND estado NOT IN ('Inactivo', 'Papelera')");
+        $total_productos = Database::fetchColumn("SELECT COUNT(*) FROM products");
+        $ventas_totales = Database::fetchColumn("SELECT COALESCE(SUM(total),0) FROM orders WHERE status='Completado'");
+        $res_alertas_productos = Database::query("SELECT name, stock, min_stock FROM products WHERE stock < min_stock AND status NOT IN ('Inactivo', 'Papelera')");
         $alertas_productos = Database::getResult($res_alertas_productos);
-        $res_alertas_materia = Database::query("SELECT nombre, cantidad, unidad, minimo FROM materia_prima WHERE cantidad < minimo");
+        $res_alertas_materia = Database::query("SELECT name, quantity, unit, min_quantity FROM raw_materials WHERE quantity < min_quantity AND status NOT IN ('Inactivo', 'Papelera')");
         $alertas_materia = Database::getResult($res_alertas_materia);
         $total_alertas = mysqli_num_rows($alertas_productos) + mysqli_num_rows($alertas_materia);
 
-        $rentabilidad_total = Database::fetchColumn("SELECT COALESCE(SUM(precio - costo), 0) FROM productos WHERE estado NOT IN ('Inactivo', 'Papelera') AND precio > 0 AND costo > 0") ?? 0;
+        $rentabilidad_total = Database::fetchColumn("SELECT COALESCE(SUM(price - cost), 0) FROM products WHERE status NOT IN ('Inactivo', 'Papelera') AND price > 0 AND cost > 0") ?? 0;
 
         $res_top = Database::query(
-            "SELECT p.nombre, SUM(dp.cantidad) as total_ventas 
-             FROM detalles_pedido dp JOIN productos p ON dp.id_producto = p.id 
-             GROUP BY p.id ORDER BY total_ventas DESC LIMIT 5"
+            "SELECT p.name, SUM(oi.quantity) as total_sales 
+            FROM order_items oi JOIN products p ON oi.product_id = p.id 
+            GROUP BY p.id ORDER BY total_sales DESC LIMIT 5"
         );
         $top_productos = Database::getResult($res_top);
 
         $hoy = date('Y-m-d');
         $res_hoy = Database::query(
-            "SELECT COUNT(*) as total_pedidos, COALESCE(SUM(total),0) as suma 
-             FROM pedidos WHERE DATE(fecha) = ? AND estado != 'Cancelado'",
+            "SELECT COUNT(*) as total_orders, COALESCE(SUM(total),0) as total_sum 
+             FROM orders WHERE DATE(order_date) = ? AND status != 'Cancelado'",
             [$hoy]
         );
-        $ventas_hoy = Database::fetch($res_hoy) ?: ['total_pedidos' => 0, 'suma' => 0];
+        $ventas_hoy = Database::fetch($res_hoy) ?: ['total_orders' => 0, 'total_sum' => 0];
 
         $res_ultimos = Database::query(
-            "SELECT p.id, p.total, p.estado, p.fecha, c.nombre as cliente_nombre 
-             FROM pedidos p LEFT JOIN contactos c ON p.id_contacto = c.id 
-             ORDER BY p.id DESC LIMIT 5"
+            "SELECT o.id, o.total, o.status, o.order_date, c.name as customer_name 
+             FROM orders o LEFT JOIN contacts c ON o.contact_id = c.id 
+             ORDER BY o.id DESC LIMIT 5"
         );
         $ultimos_pedidos = Database::getResult($res_ultimos);
 
@@ -108,26 +111,23 @@ class AdminController {
         $res_datos = null;
         $datos = null;
         $documentos_array = null;
-        $pag = 1;
-        $total_pags = 1;
 
-        if ($vista === 'Productos') {
-            $res_datos = Database::query(
-                "SELECT p.*, c.nombre as categoria_nombre FROM productos p LEFT JOIN categorias c ON p.categoria_id = c.id WHERE p.estado != 'Papelera' ORDER BY p.id DESC"
-            );
-            $datos = Database::getResult($res_datos);
-        } elseif ($vista === 'Documentos') {
+        // ============================================================
+        // MODULO: DOCUMENTOS (Listado y sincronizacion de PDFs)
+        // ============================================================
+        if ($vista === 'Documentos') {
             // Uploaded documents from DB
             $docs = [];
             $ruta_docs = __DIR__ . '/../../public/uploads/documentos/';
             $ruta_fact = __DIR__ . '/../../public/uploads/facturas_generadas/';
-            $r_docs = Database::query("SELECT d.*, c.nombre as contacto_nombre, u.nombre as usuario_nombre FROM documentos d LEFT JOIN contactos c ON d.id_contacto = c.id LEFT JOIN usuarios u ON d.id_usuario = u.id WHERE d.estado = 'Activo' ORDER BY d.fecha_subida DESC");
+            $r_docs = Database::query("SELECT d.*, c.name as contact_name, u.name as user_name FROM documents d LEFT JOIN contacts c ON d.contact_id = c.id LEFT JOIN users u ON d.user_id = u.id WHERE d.status != 'Papelera' ORDER BY d.uploaded_at DESC");
             foreach (Database::fetchAll($r_docs) as $d) {
-                $archivo = $d['archivo_real'];
+                $archivo = $d['stored_file'];
                 if (!empty($archivo) && !file_exists($ruta_docs . $archivo) && !file_exists($ruta_fact . $archivo)) {
-                    // Archivo eliminado del disco → auto-papelera
-                    Database::query("UPDATE documentos SET estado = 'Papelera' WHERE id = ?", [$d['id']]);
-                    continue;
+                    if (($d['status'] ?? '') !== 'Inactivo') {
+                        Database::query("UPDATE documents SET status = 'Inactivo' WHERE id = ?", [$d['id']]);
+                    }
+                    $d['status'] = 'Inactivo';
                 }
                 if (!empty($archivo)) {
                     $d['doc_tipo'] = file_exists($ruta_fact . $archivo) ? 'Generado' : 'Subido';
@@ -136,42 +136,43 @@ class AdminController {
                 }
                 $docs[] = $d;
             }
-            // Talonarios PDF from directory
-            $talonarios = [];
+            // Sincronizar PDFs de talonarios en disco que no estén en la BD para que tengan un ID real
+            $r_todos_archivos = Database::query("SELECT stored_file FROM documents WHERE stored_file IS NOT NULL AND stored_file != ''");
+            $archivos_en_db = [];
+            foreach (Database::fetchAll($r_todos_archivos) as $row) {
+                $archivos_en_db[] = $row['stored_file'];
+            }
             $dir = __DIR__ . '/../../public/uploads/facturas_generadas';
             if (is_dir($dir)) {
                 $files = scandir($dir);
                 foreach ($files as $f) {
-                    if (pathinfo($f, PATHINFO_EXTENSION) === 'pdf') {
+                    if (pathinfo($f, PATHINFO_EXTENSION) === 'pdf' && !in_array($f, $archivos_en_db)) {
                         $mtime = filemtime("$dir/$f");
-                        $talonarios[] = [
-                            'id' => 0,
-                            'nombre_archivo' => $f,
-                            'archivo_real' => $f,
-                            'contacto_nombre' => null,
-                            'tipo' => str_starts_with($f, 'nota_') ? 'Nota de Entrega' : 'Factura',
-                            'usuario_nombre' => null,
-                            'fecha_subida' => date('Y-m-d H:i:s', $mtime),
+                        $fecha_sub = date('Y-m-d H:i:s', $mtime);
+                        $tipo_f = str_starts_with($f, 'nota_') ? 'Nota de Entrega' : 'Factura';
+                        Database::query(
+                            "INSERT INTO documents (file_name, stored_file, type, user_id, uploaded_at, status) VALUES (?, ?, ?, ?, ?, 'Activo')",
+                            [$f, $f, $tipo_f, $usuario_id, $fecha_sub]
+                        );
+                        $new_doc_id = Database::insertId();
+                        $docs[] = [
+                            'id' => $new_doc_id,
+                            'file_name' => $f,
+                            'stored_file' => $f,
+                            'contact_name' => null,
+                            'type' => $tipo_f,
+                            'user_name' => $usuario_nombre,
+                            'uploaded_at' => $fecha_sub,
+                            'status' => 'Activo',
                             'doc_tipo' => 'Generado',
                         ];
                     }
                 }
             }
-            // Deduplicar: omitir talonarios cuyo archivo_real ya exista en documentos (cualquier estado)
-            $r_todos_archivos = Database::query("SELECT archivo_real FROM documentos");
-            $archivos_en_db = [];
-            foreach (Database::fetchAll($r_todos_archivos) as $row) {
-                $archivos_en_db[] = $row['archivo_real'];
-            }
-            $talonarios_filtrados = array_filter($talonarios, function ($t) use ($archivos_en_db) {
-                return !in_array($t['archivo_real'], $archivos_en_db);
+            usort($docs, function ($a, $b) {
+                return strtotime($b['uploaded_at']) - strtotime($a['uploaded_at']);
             });
-            // Merge and sort by date desc
-            $merged = array_merge($docs, $talonarios_filtrados);
-            usort($merged, function ($a, $b) {
-                return strtotime($b['fecha_subida']) - strtotime($a['fecha_subida']);
-            });
-            $documentos_array = $merged;
+            $documentos_array = $docs;
         } elseif ($tabla_query) {
             $res_datos = Database::query($tabla_query['sql'], $tabla_query['params'] ?? []);
             $datos = Database::getResult($res_datos);
@@ -180,15 +181,18 @@ class AdminController {
         require_once __DIR__ . '/../../public/views/layouts/admin.php';
     }
 
+    // ============================================================
+    // MODULO: ENDPOINTS AJAX (Detalle Pedido, Tasa BCV, Seguridad)
+    // ============================================================
     public static function ajaxDetallePedido() {
         Session::redirectIfNotAdmin();
         $id_ped = intval($_GET['id'] ?? 0);
         if (!$id_ped) { echo json_encode([]); exit(); }
 
         $res = Database::query(
-            "SELECT dp.*, p.nombre as prod_nombre, p.tipo, p.codigo
-             FROM detalles_pedido dp JOIN productos p ON dp.id_producto = p.id 
-             WHERE dp.id_pedido = ?",
+            "SELECT oi.*, p.name as product_name, p.type, p.code
+            FROM order_items oi JOIN products p ON oi.product_id = p.id 
+            WHERE oi.order_id = ?",
             [$id_ped]
         );
         $items = Database::fetchAll($res);
@@ -198,9 +202,14 @@ class AdminController {
     }
 
     public static function ajaxTasa() {
-        Session::redirectIfNotAdmin();
         header('Content-Type: application/json');
+        if (!Session::isLoggedIn() || !in_array(Session::rol(), ['admin', 'trabajador', 'vendedor'])) {
+            http_response_code(401);
+            echo json_encode(['error' => 'Sesión expirada. Recarga la página.']);
+            exit();
+        }
         $tasas = DivisasHelper::obtenerTasas(true);
+        if (ob_get_length()) ob_clean();
         echo json_encode($tasas);
         exit();
     }
@@ -226,10 +235,10 @@ class AdminController {
             exit();
         }
 
-        $res = Database::query("SELECT contrasena FROM usuarios WHERE id = ?", [$usuario_id]);
+        $res = Database::query("SELECT password FROM users WHERE id = ?", [$usuario_id]);
         $user = Database::fetch($res);
 
-        if ($user && password_verify($clave, $user['contrasena'])) {
+        if ($user && password_verify($clave, $user['password'])) {
             $_SESSION['clave_confirmada_tiempo'] = time();
             echo json_encode(['success' => true]);
         } else {
@@ -238,6 +247,9 @@ class AdminController {
         exit();
     }
 
+    // ============================================================
+    // MODULO: TALONARIO DIGITAL (Facturas y Notas de Entrega)
+    // ============================================================
     public static function llenarTalonario() {
         Session::redirectIfNotAdmin();
         if (Session::rol() === 'vendedor') {
@@ -255,16 +267,16 @@ class AdminController {
         if ($id_documento > 0) {
             // Cargar datos desde la BD para editar
             $doc = Documento::getById($id_documento);
-            if ($doc && $doc['datos']) {
-                $saved = json_decode($doc['datos'], true);
+            if ($doc && $doc['data']) {
+                $saved = json_decode($doc['data'], true);
                 $datos = [];
                 foreach ($saved as $k => $v) {
                     if (str_starts_with($k, 'f_')) {
                         $datos[$k] = $v;
                     }
                 }
-                $tipo_documento = $saved['_tipo_documento'] ?? $doc['tipo'] ?? $tipo_documento;
-                $id_contacto_origen = $doc['id_contacto'] ?? null;
+                $tipo_documento = $saved['_tipo_documento'] ?? $doc['type'] ?? $tipo_documento;
+                $id_contacto_origen = $doc['contact_id'] ?? null;
             } else {
                 // Sin datos guardados: formulario vacío
                 $datos = self::datosVacios();
@@ -276,23 +288,23 @@ class AdminController {
         } elseif ($id_pedido > 0) {
             // Cargar datos a partir del Pedido
             $res_ped = Database::query(
-                "SELECT p.*, c.id as contacto_id, c.nombre as cli_nombre, c.cedula as cli_rif, c.telefono as cli_tel, c.direccion as cli_dir 
-                 FROM pedidos p 
-                 LEFT JOIN contactos c ON p.id_contacto = c.id 
-                 WHERE p.id = ?",
+                "SELECT o.*, c.id as contact_ref_id, c.name as cli_name, c.id_number as cli_rif, c.phone as cli_tel, c.address as cli_dir 
+                FROM orders o 
+                LEFT JOIN contacts c ON o.contact_id = c.id 
+                WHERE o.id = ?",
                 [$id_pedido]
             );
             $pedido = Database::fetch($res_ped);
             $datos = self::datosVacios();
 
             if ($pedido) {
-                $id_contacto_origen = $pedido['contacto_id'] ?? null;
+                $id_contacto_origen = $pedido['contact_ref_id'] ?? null;
 
                 // Datos de cliente
-                $cli_nombre = !empty($pedido['cli_nombre']) ? $pedido['cli_nombre'] : 'Mostrador (General)';
+                $cli_nombre = !empty($pedido['cli_name']) ? $pedido['cli_name'] : 'Mostrador (General)';
                 $cli_rif    = !empty($pedido['cli_rif']) ? $pedido['cli_rif'] : '';
-                $cli_tel    = !empty($pedido['cli_tel']) ? $pedido['cli_tel'] : ($pedido['pago_movil_telefono'] ?? '');
-                $cli_dir    = !empty($pedido['direccion']) ? $pedido['direccion'] : (!empty($pedido['cli_dir']) ? $pedido['cli_dir'] : 'Valencia, Edo. Carabobo');
+                $cli_tel    = !empty($pedido['cli_tel']) ? $pedido['cli_tel'] : '';
+                $cli_dir    = !empty($pedido['address']) ? $pedido['address'] : (!empty($pedido['cli_dir']) ? $pedido['cli_dir'] : 'Valencia, Edo. Carabobo');
 
                 $datos['f_cliente_nombre']    = $cli_nombre;
                 $datos['f_cliente_rif']       = $cli_rif;
@@ -301,7 +313,7 @@ class AdminController {
                 $datos['f_domicilio_fiscal']  = $cli_dir;
 
                 // Fechas
-                $ts = !empty($pedido['fecha']) ? strtotime($pedido['fecha']) : time();
+                $ts = !empty($pedido['order_date']) ? strtotime($pedido['order_date']) : time();
                 $datos['f_lugar']          = 'Valencia';
                 $datos['f_dia']            = date('d', $ts);
                 $datos['f_mes']            = date('m', $ts);
@@ -312,31 +324,21 @@ class AdminController {
                 $datos['f_fecha_venc']     = date('d/m/Y', strtotime('+15 days', $ts));
 
                 // Condiciones y vendedor
-                $datos['f_condiciones_pago'] = ($pedido['tipo_entrega'] === 'Local') ? 'Contado' : 'Contra entrega';
+                $datos['f_condiciones_pago'] = ($pedido['delivery_type'] === 'Local') ? 'Contado' : 'Contra entrega';
                 $datos['f_credito']          = 'Contado';
                 $datos['f_vendedor']         = Session::nombre() ?? 'Admin';
 
                 // Si es Nota de Entrega, sugerir el ID del pedido
                 $datos['f_nota_numero_val']  = str_pad($id_pedido, 6, '0', STR_PAD_LEFT);
-
-                // Banco y forma de pago si existen
-                if (!empty($pedido['banco'])) {
-                    $datos['f_refbco'] = $pedido['banco'];
-                    $datos['f_mpago']  = 'transf';
-                } elseif (!empty($pedido['pago_movil_banco'])) {
-                    $datos['f_refbco'] = $pedido['pago_movil_banco'];
-                    $datos['f_mpago']  = 'pago movil';
-                } else {
-                    $datos['f_mpago']  = 'efectivo';
-                }
+                $datos['f_mpago']            = 'efectivo';
 
                 // Cargar detalles de productos del pedido
                 $res_items = Database::query(
-                    "SELECT dp.*, pr.codigo, pr.nombre as prod_nombre, pr.peso, pr.aplica_iva 
-                     FROM detalles_pedido dp 
-                     LEFT JOIN productos pr ON dp.id_producto = pr.id 
-                     WHERE dp.id_pedido = ? 
-                     ORDER BY dp.id ASC",
+                    "SELECT oi.*, pr.code, pr.name as product_name, pr.weight, pr.tax_applicable 
+                    FROM order_items oi 
+                    LEFT JOIN products pr ON oi.product_id = pr.id 
+                    WHERE oi.order_id = ? 
+                    ORDER BY oi.id ASC",
                     [$id_pedido]
                 );
                 $items = Database::fetchAll($res_items);
@@ -349,10 +351,10 @@ class AdminController {
                 foreach ($items as $item) {
                     if ($renglon > 8) break; // Límite del formato físico de 8 renglones
 
-                    $cant = floatval($item['cantidad']);
-                    $pu = floatval($item['precio_unitario']);
+                    $cant = floatval($item['quantity']);
+                    $pu = floatval($item['unit_price']);
                     $ttl_renglon = round($cant * $pu, 2);
-                    $iva_pct = floatval($item['iva_aplicado'] ?? 0);
+                    $iva_pct = floatval($item['applied_tax'] ?? 0);
 
                     if ($iva_pct > 0) {
                         $tasa_iva_aplicada = $iva_pct;
@@ -360,8 +362,8 @@ class AdminController {
                     }
                     $subtotal_base += $ttl_renglon;
 
-                    $codigo = !empty($item['codigo']) ? $item['codigo'] : ('PROD-' . $item['id_producto']);
-                    $desc   = !empty($item['prod_nombre']) ? $item['prod_nombre'] : 'Producto';
+                    $codigo = !empty($item['code']) ? $item['code'] : ('PROD-' . $item['product_id']);
+                    $desc   = !empty($item['product_name']) ? $item['product_name'] : 'Producto';
 
                     $datos['f_codigo_' . $renglon]   = $codigo;
                     $datos['f_concepto_' . $renglon] = $desc;
@@ -408,25 +410,23 @@ class AdminController {
     }
 
     private static function datosVacios() {
-        return [
-            'f_cliente_nombre' => '', 'f_cliente_rif' => '', 'f_cliente_tel' => '', 'f_cliente_domicilio' => '',
-            'f_domicilio_fiscal' => '', 'f_condiciones_pago' => '', 'f_col_extra' => '',
-            'f_vendedor' => '', 'f_control' => '', 'f_factura' => '', 'f_nota_numero_val' => '',
-            'f_fecha_emision' => '', 'f_fecha_venc' => '', 'f_credito' => '',
-            'f_lugar' => '', 'f_dia' => '', 'f_mes' => '', 'f_anio' => '',
-            'f_fecha_completa' => '', 'f_fecha_escrita' => '',
-            'f_mpago' => '', 'f_refnro' => '', 'f_refbco' => '', 'f_igtfb' => '', 'f_igtfp' => '',
-            'f_ssub' => '', 'f_otros' => '', 'f_ajustes' => '', 'f_bimp' => '', 'f_ivat' => '', 'f_ivam' => '', 'f_ttl' => '',
-            'f_codigo_1' => '', 'f_concepto_1' => '', 'f_cant_1' => '', 'f_unidad_1' => '', 'f_vlr_1' => '', 'f_nvl_1' => '', 'f_ttl_1' => '',
-            'f_codigo_2' => '', 'f_concepto_2' => '', 'f_cant_2' => '', 'f_unidad_2' => '', 'f_vlr_2' => '', 'f_nvl_2' => '', 'f_ttl_2' => '',
-            'f_codigo_3' => '', 'f_concepto_3' => '', 'f_cant_3' => '', 'f_unidad_3' => '', 'f_vlr_3' => '', 'f_nvl_3' => '', 'f_ttl_3' => '',
-            'f_codigo_4' => '', 'f_concepto_4' => '', 'f_cant_4' => '', 'f_unidad_4' => '', 'f_vlr_4' => '', 'f_nvl_4' => '', 'f_ttl_4' => '',
-            'f_codigo_5' => '', 'f_concepto_5' => '', 'f_cant_5' => '', 'f_unidad_5' => '', 'f_vlr_5' => '', 'f_nvl_5' => '', 'f_ttl_5' => '',
-            'f_codigo_6' => '', 'f_concepto_6' => '', 'f_cant_6' => '', 'f_unidad_6' => '', 'f_vlr_6' => '', 'f_nvl_6' => '', 'f_ttl_6' => '',
-            'f_codigo_7' => '', 'f_concepto_7' => '', 'f_cant_7' => '', 'f_unidad_7' => '', 'f_vlr_7' => '', 'f_nvl_7' => '', 'f_ttl_7' => '',
-            'f_codigo_8' => '', 'f_concepto_8' => '', 'f_cant_8' => '', 'f_unidad_8' => '', 'f_vlr_8' => '', 'f_nvl_8' => '', 'f_ttl_8' => '',
-            'f_sst_nota' => '', 'f_nfn_nota' => '',
+        $campos = [
+            'f_cliente_nombre', 'f_cliente_rif', 'f_cliente_tel', 'f_cliente_domicilio',
+            'f_domicilio_fiscal', 'f_condiciones_pago', 'f_col_extra',
+            'f_vendedor', 'f_control', 'f_factura', 'f_nota_numero_val',
+            'f_fecha_emision', 'f_fecha_venc', 'f_credito',
+            'f_lugar', 'f_dia', 'f_mes', 'f_anio', 'f_fecha_completa', 'f_fecha_escrita',
+            'f_mpago', 'f_refnro', 'f_refbco', 'f_igtfb', 'f_igtfp',
+            'f_ssub', 'f_otros', 'f_ajustes', 'f_bimp', 'f_ivat', 'f_ivam', 'f_ttl',
+            'f_sst_nota', 'f_nfn_nota'
         ];
+        $res = array_fill_keys($campos, '');
+        for ($i = 1; $i <= 8; $i++) {
+            foreach (['codigo', 'concepto', 'cant', 'unidad', 'vlr', 'nvl', 'ttl'] as $c) {
+                $res["f_{$c}_{$i}"] = '';
+            }
+        }
+        return $res;
     }
 
     public static function generarPDFTalonario() {
@@ -471,12 +471,12 @@ class AdminController {
 
         if ($id_documento > 0) {
             Database::query(
-                "UPDATE documentos SET nombre_archivo = ?, tipo = ?, datos = ?, id_contacto = COALESCE(?, id_contacto) WHERE id = ?",
+                "UPDATE documents SET file_name = ?, type = ?, data = ?, contact_id = COALESCE(?, contact_id) WHERE id = ?",
                 [$nombre_archivo_db, $tipo_documento, $datos_json, $id_contacto, $id_documento]
             );
         } else {
             Database::query(
-                "INSERT INTO documentos (id_contacto, nombre_archivo, tipo, id_usuario, estado, datos) VALUES (?, ?, ?, ?, 'Activo', ?)",
+                "INSERT INTO documents (contact_id, file_name, stored_file, type, user_id, status, data) VALUES (?, ?, '', ?, ?, 'Activo', ?)",
                 [$id_contacto, $nombre_archivo_db, $tipo_documento, $id_usuario, $datos_json]
             );
             $id_documento = Database::insertId();
@@ -487,194 +487,143 @@ class AdminController {
         exit();
     }
 
+    // ============================================================
+    // MODULO: CONSULTAS SQL CENTRALIZADAS POR VISTA Y REPORTE
+    // ============================================================
     private static function getQueryForVista(string $vista) {
         $queries = [
-            'Productos'   => ['sql' => "SELECT p.*, c.nombre as categoria_nombre FROM productos p LEFT JOIN categorias c ON p.categoria_id = c.id WHERE p.estado != 'Papelera' ORDER BY p.id DESC"],
-            'Categorias'  => ['sql' => "SELECT * FROM categorias ORDER BY id ASC"],
-            'Clientes'    => ['sql' => "SELECT * FROM contactos WHERE tipo='Cliente' AND estado != 'Papelera' ORDER BY id DESC"],
-            'Proveedores' => ['sql' => "SELECT * FROM contactos WHERE tipo='Proveedor' AND estado != 'Papelera' ORDER BY id DESC"],
-            'Pedidos'     => ['sql' => "SELECT p.*, c.nombre as cliente_nombre, (SELECT GROUP_CONCAT(CONCAT('[', COALESCE(pr.codigo, ''), '] ', pr.nombre, ' (', dp.cantidad, ')') SEPARATOR ', ') FROM detalles_pedido dp JOIN productos pr ON dp.id_producto = pr.id WHERE dp.id_pedido = p.id) as items FROM pedidos p LEFT JOIN contactos c ON p.id_contacto = c.id WHERE p.estado != 'Papelera' ORDER BY p.id DESC"],
-            'Perdidas'    => ['sql' => "SELECT p.*, pr.nombre as prod_nombre FROM perdidas p JOIN productos pr ON p.id_producto = pr.id WHERE p.estado != 'Papelera' ORDER BY p.fecha DESC"],
-            'MateriaPrima'=> ['sql' => "SELECT mp.*, c.nombre as proveedor_nombre, c.cedula as proveedor_cedula FROM materia_prima mp LEFT JOIN contactos c ON mp.id_proveedor = c.id WHERE mp.estado != 'Papelera' ORDER BY mp.nombre ASC"],
-            'Personal'    => ['sql' => "SELECT id, nombre, cedula, telefono, correo, rol, estado, banco, cuenta_bancaria, pago_movil_banco, pago_movil_telefono, pago_movil_cedula FROM usuarios WHERE estado != 'Papelera' ORDER BY rol DESC, nombre ASC"],
-            'Papelera'    => ['sql' => "(SELECT id, nombre, 'Productos' as tipo_orig, 'Sistema' as info_1 FROM productos WHERE estado = 'Papelera') UNION (SELECT id, nombre, tipo as tipo_orig, correo as info_1 FROM contactos WHERE estado = 'Papelera') UNION (SELECT id, nombre_archivo as nombre, 'Documentos' as tipo_orig, tipo as info_1 FROM documentos WHERE estado = 'Papelera') UNION (SELECT id, nombre, 'MateriaPrima' as tipo_orig, 'Sistema' as info_1 FROM materia_prima WHERE estado = 'Papelera') UNION (SELECT p.id, CONCAT(pr.nombre, ' (', p.cantidad, ' uds)') as nombre, 'Perdidas' as tipo_orig, p.motivo as info_1 FROM perdidas p JOIN productos pr ON p.id_producto = pr.id WHERE p.estado = 'Papelera') UNION (SELECT id, CONCAT('Pedido #', id) as nombre, 'Pedidos' as tipo_orig, 'Sistema' as info_1 FROM pedidos WHERE estado = 'Papelera') UNION (SELECT id, nombre, 'Personal' as tipo_orig, rol as info_1 FROM usuarios WHERE estado = 'Papelera')"],
-            'R. Clientes' => ['sql' => "SELECT c.id, c.nombre, c.telefono, c.correo, COUNT(p.id) as total_pedidos, COALESCE(SUM(CASE WHEN p.estado = 'Completado' THEN p.total ELSE 0 END), 0) as total_gastado, MAX(p.fecha) as ultima_compra, COALESCE(AVG(CASE WHEN p.estado = 'Completado' THEN p.total END), 0) as ticket_promedio FROM contactos c LEFT JOIN pedidos p ON c.id = p.id_contacto WHERE c.tipo = 'Cliente' AND c.estado != 'Papelera' GROUP BY c.id ORDER BY total_gastado DESC"],
+            'Productos'   => ['sql' => "SELECT p.*, c.name as category_name FROM products p LEFT JOIN categories c ON p.category_id = c.id WHERE p.status != 'Papelera' ORDER BY p.id DESC"],
+            'Categorias'  => ['sql' => "SELECT c.*, COUNT(p.id) as total_products FROM categories c LEFT JOIN products p ON p.category_id = c.id AND p.status != 'Papelera' GROUP BY c.id ORDER BY c.sort_order ASC, c.id ASC"],
+            'Clientes'    => ['sql' => "SELECT * FROM contacts WHERE type='Cliente' AND status != 'Papelera' ORDER BY id DESC"],
+            'Proveedores' => ['sql' => "SELECT * FROM contacts WHERE type='Proveedor' AND status != 'Papelera' ORDER BY id DESC"],
+            'Pedidos'     => ['sql' => "SELECT o.*, c.name as customer_name, (SELECT GROUP_CONCAT(CONCAT('[', COALESCE(pr.code, ''), '] ', pr.name, ' (', oi.quantity, ')') SEPARATOR ', ') FROM order_items oi JOIN products pr ON oi.product_id = pr.id WHERE oi.order_id = o.id) as items FROM orders o LEFT JOIN contacts c ON o.contact_id = c.id WHERE o.status != 'Papelera' ORDER BY o.id DESC"],
+            'Perdidas'    => ['sql' => "SELECT l.*, pr.name as product_name, pr.code as product_code, pr.cost as product_cost, pr.cost_usd as product_cost_usd, pr.price as product_price FROM losses l JOIN products pr ON l.product_id = pr.id WHERE l.status != 'Papelera' ORDER BY l.recorded_at DESC"],
+            'MateriaPrima'=> ['sql' => "SELECT rm.*, c.name as supplier_name, c.id_number as supplier_id_number FROM raw_materials rm LEFT JOIN contacts c ON rm.supplier_id = c.id WHERE rm.status != 'Papelera' ORDER BY rm.name ASC"],
+            'Personal'    => ['sql' => "SELECT id, name, id_number, phone, email, role, status, bank, bank_account, mobile_payment_bank, mobile_payment_phone, mobile_payment_id, registered_at FROM users WHERE status != 'Papelera' ORDER BY role DESC, name ASC"],
+            'R. Clientes' => ['sql' => "SELECT c.id, c.name, c.phone, c.email, COUNT(o.id) as total_orders, COALESCE(SUM(CASE WHEN o.status = 'Completado' THEN o.total ELSE 0 END), 0) as total_spent, MAX(o.order_date) as last_purchase, COALESCE(AVG(CASE WHEN o.status = 'Completado' THEN o.total END), 0) as avg_ticket FROM contacts c LEFT JOIN orders o ON c.id = o.contact_id WHERE c.type = 'Cliente' AND c.status != 'Papelera' GROUP BY c.id ORDER BY total_spent DESC"],
             'R. IVA' => ['sql' => "SELECT 
-                DATE_FORMAT(p.fecha, '%Y-%m') as mes,
-                COUNT(DISTINCT p.id) as num_pedidos,
-                COALESCE(SUM(CASE WHEN dp.iva_aplicado > 0 THEN dp.cantidad * dp.precio_unitario ELSE 0 END), 0) as ventas_gravadas,
-                COALESCE(SUM(CASE WHEN dp.iva_aplicado = 0 THEN dp.cantidad * dp.precio_unitario ELSE 0 END), 0) as ventas_exentas,
-                COALESCE(SUM(CASE WHEN dp.iva_aplicado > 0 THEN ROUND(dp.cantidad * dp.precio_unitario * dp.iva_aplicado / 100, 2) ELSE 0 END), 0) as iva_generado,
-                COALESCE(SUM(dp.cantidad * dp.precio_unitario + CASE WHEN dp.iva_aplicado > 0 THEN (dp.cantidad * dp.precio_unitario * dp.iva_aplicado / 100) ELSE 0 END), 0) as total
-            FROM pedidos p
-            JOIN detalles_pedido dp ON p.id = dp.id_pedido
-            JOIN productos pr ON dp.id_producto = pr.id
-            WHERE p.estado = 'Completado'
-            GROUP BY DATE_FORMAT(p.fecha, '%Y-%m')
-            ORDER BY mes DESC"],
-            'R. Perdidas' => ['sql' => "SELECT p.id, pr.nombre as prod_nombre, p.cantidad, p.motivo, DATE_FORMAT(p.fecha, '%d/%m/%Y %H:%i') as fecha_fmt FROM perdidas p JOIN productos pr ON p.id_producto = pr.id WHERE p.estado != 'Papelera' ORDER BY p.fecha DESC"],
-            'Bitácora'    => ['sql' => "SELECT b.*, u.nombre as usuario_nombre FROM bitacora b LEFT JOIN usuarios u ON b.id_usuario = u.id ORDER BY b.fecha DESC LIMIT 500"],
+                DATE_FORMAT(o.order_date, '%Y-%m') as month_period,
+                COUNT(DISTINCT o.id) as order_count,
+                COALESCE(SUM(CASE WHEN oi.applied_tax > 0 THEN oi.quantity * oi.unit_price ELSE 0 END), 0) as taxed_sales,
+                COALESCE(SUM(CASE WHEN oi.applied_tax = 0 THEN oi.quantity * oi.unit_price ELSE 0 END), 0) as exempt_sales,
+                COALESCE(SUM(CASE WHEN oi.applied_tax > 0 THEN ROUND(oi.quantity * oi.unit_price * oi.applied_tax / 100, 2) ELSE 0 END), 0) as tax_generated,
+                COALESCE(SUM(oi.quantity * oi.unit_price + CASE WHEN oi.applied_tax > 0 THEN (oi.quantity * oi.unit_price * oi.applied_tax / 100) ELSE 0 END), 0) as total
+            FROM orders o
+            JOIN order_items oi ON o.id = oi.order_id
+            JOIN products pr ON oi.product_id = pr.id
+            WHERE o.status = 'Completado'
+            GROUP BY DATE_FORMAT(o.order_date, '%Y-%m')
+            ORDER BY month_period DESC"],
+            'R. Perdidas' => ['sql' => "SELECT l.id, pr.name as product_name, pr.cost as product_cost, l.quantity, (l.quantity * pr.cost) as total_cost, l.reason, DATE_FORMAT(l.recorded_at, '%d/%m/%Y %H:%i') as date_fmt FROM losses l JOIN products pr ON l.product_id = pr.id WHERE l.status != 'Inactivo' AND l.status != 'Papelera' ORDER BY l.recorded_at DESC"],
+            'Bitácora'    => ['sql' => "SELECT a.*, COALESCE(u.name, 'Sistema') as user_name FROM audit_logs a LEFT JOIN users u ON a.user_id = u.id ORDER BY a.created_at DESC LIMIT 500"],
 
         ];
         return $queries[$vista] ?? null;
     }
 
+    // ============================================================
+    // MODULO: SEGURIDAD, BITACORA Y CONTROL DE STOCK
+    // ============================================================
+    private static function verificarClaveConfirmada(string $redir, string $mensaje = 'Se requiere confirmación con contraseña para autorizar esta operación.') {
+        $tiempo_confirmado = $_SESSION['clave_confirmada_tiempo'] ?? 0;
+        if (time() - $tiempo_confirmado > 300) {
+            header("Location: index.php?action=admin&vista=$redir&exito=0&error=" . urlencode($mensaje));
+            exit();
+        }
+        unset($_SESSION['clave_confirmada_tiempo']);
+    }
+
     private static function logBitacora(string $accion, string $descripcion, ?string $tabla = null, ?int $id_registro = null) {
         $id_usuario = Session::id();
         Database::query(
-            "INSERT INTO bitacora (accion, descripcion, id_usuario, tabla, id_registro) VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO audit_logs (action, description, user_id, table_name, record_id) VALUES (?, ?, ?, ?, ?)",
             [$accion, $descripcion, $id_usuario, $tabla, $id_registro]
         );
     }
 
     private static function ajustarStockPedido(int $pedido_id, string $operacion) {
         $items = Database::fetchAll(Database::query(
-            "SELECT id_producto, cantidad FROM detalles_pedido WHERE id_pedido = ?", [$pedido_id]
+            "SELECT product_id, quantity FROM order_items WHERE order_id = ?", [$pedido_id]
         ));
         foreach ($items as $it) {
-            $pid = intval($it['id_producto']);
-            $cant = intval($it['cantidad']);
+            $pid = intval($it['product_id']);
+            $cant = intval($it['quantity']);
             if ($pid <= 0 || $cant <= 0) continue;
             if ($operacion === 'restar') {
-                Database::query("UPDATE productos SET stock = GREATEST(stock - ?, 0) WHERE id = ?", [$cant, $pid]);
+                Database::query("UPDATE products SET stock = GREATEST(stock - ?, 0) WHERE id = ?", [$cant, $pid]);
             } elseif ($operacion === 'sumar') {
-                Database::query("UPDATE productos SET stock = stock + ? WHERE id = ?", [$cant, $pid]);
+                Database::query("UPDATE products SET stock = stock + ? WHERE id = ?", [$cant, $pid]);
             }
         }
     }
 
+    // ============================================================
+    // MODULO: PROCESAMIENTO DE ACCIONES CRUD (Guardar / Desactivar)
+    // ============================================================
     private static function procesarAcciones(string $vista, string $rol_usuario) {
         if ($_SERVER['REQUEST_METHOD'] !== 'POST') return;
 
         $accion = $_POST['accion'] ?? '';
         $modulo_post = $_POST['modulo'] ?? ($_POST['modulo_orig'] ?? $vista);
 
-        // Verificación de seguridad: Todas las acciones de eliminación o desactivación requieren confirmación previa de contraseña
+        // Verificación de seguridad: Todas las acciones de desactivación requieren confirmación previa de contraseña
         $acciones_requieren_clave = [
             'desactivar',
-            'mover_papelera',
-            'eliminar',
             'eliminar_perdida',
-            'eliminar_documento',
-            'eliminar_permanente',
-            'eliminar_permanente_documento',
-            'eliminar_categoria',
-            'vaciar_papelera'
+            'eliminar_documento'
         ];
 
         if (in_array($accion, $acciones_requieren_clave) && $rol_usuario !== 'vendedor') {
-            $tiempo_confirmado = $_SESSION['clave_confirmada_tiempo'] ?? 0;
-            if (time() - $tiempo_confirmado > 300) {
-                $redir = ($vista === 'Papelera') ? 'Papelera' : $modulo_post;
-                header("Location: index.php?action=admin&vista=$redir&exito=0&error=" . urlencode("Se requiere confirmación con contraseña para autorizar esta operación."));
-                exit();
-            }
-            unset($_SESSION['clave_confirmada_tiempo']);
+            self::verificarClaveConfirmada($modulo_post);
         }
 
-        if (in_array($accion, ['desactivar', 'mover_papelera', 'eliminar']) && $rol_usuario !== 'vendedor') {
+        // -------------------- MODULO: DESACTIVAR REGISTROS (Borrado Logico) --------------------
+        if ($accion === 'desactivar' && $rol_usuario !== 'vendedor') {
             $id = intval($_POST['id']);
             $tabla = '';
-            if (in_array($modulo_post, ['Productos'])) $tabla = 'productos';
-            if (in_array($modulo_post, ['Clientes', 'Proveedores'])) $tabla = 'contactos';
-            if ($modulo_post === 'MateriaPrima') $tabla = 'materia_prima';
-            if ($modulo_post === 'Perdidas') $tabla = 'perdidas';
-            if ($modulo_post === 'Personal') $tabla = 'usuarios';
-            if ($modulo_post === 'Pedidos') $tabla = 'pedidos';
-            if ($modulo_post === 'Documentos') $tabla = 'documentos';
+            if (in_array($modulo_post, ['Productos'])) $tabla = 'products';
+            if (in_array($modulo_post, ['Clientes', 'Proveedores'])) $tabla = 'contacts';
+            if ($modulo_post === 'MateriaPrima') $tabla = 'raw_materials';
+            if ($modulo_post === 'Perdidas') $tabla = 'losses';
+            if ($modulo_post === 'Personal') $tabla = 'users';
+            if ($modulo_post === 'Pedidos') $tabla = 'orders';
+            if ($modulo_post === 'Documentos') $tabla = 'documents';
+            if ($modulo_post === 'Categorias') $tabla = 'categories';
 
             if ($tabla) {
                 if ($modulo_post === 'Personal' && ($id === Session::id() || $id === 1)) {
-                    // Evita bloquearse a sí mismo o al admin principal
                     header("Location: index.php?action=admin&vista=$modulo_post&exito=0&error=" . urlencode('No puedes desactivar o eliminarte a ti mismo.'));
                     exit();
                 }
                 
-                $col_nom = ($tabla === 'pedidos') ? 'id' : (($tabla === 'documentos') ? 'nombre_archivo' : 'nombre');
-                $nom_res = Database::query("SELECT $col_nom FROM $tabla WHERE id=?", [$id]);
-                $nom_fila = Database::fetch($nom_res);
-                $nombre_reg = $nom_fila ? ($tabla === 'pedidos' ? "Pedido #" . $nom_fila[$col_nom] : $nom_fila[$col_nom]) : "ID $id";
-                
-                if ($accion === 'desactivar') {
-                    Database::query("UPDATE $tabla SET estado = 'Inactivo' WHERE id = ?", [$id]);
-                    self::logBitacora('Desactivar', "Desactivó $nombre_reg ($modulo_post)", $tabla, $id);
-                } elseif ($accion === 'mover_papelera') {
-                    Database::query("UPDATE $tabla SET estado = 'Papelera' WHERE id = ?", [$id]);
-                    self::logBitacora('Mover a Papelera', "Movió a papelera $nombre_reg ($modulo_post)", $tabla, $id);
-                } elseif ($accion === 'eliminar') {
-                    // Si es pedido, pérdida o documento: directo a papelera (basura)
-                    if (in_array($modulo_post, ['Pedidos', 'Perdidas', 'Documentos'])) {
-                        Database::query("UPDATE $tabla SET estado = 'Papelera' WHERE id = ?", [$id]);
-                        self::logBitacora('Mover a Papelera', "Movió a papelera $nombre_reg ($modulo_post)", $tabla, $id);
-                    } else {
-                        // Para entidades maestras: si ya está Inactivo, se envía a Papelera; si no, primero se desactiva
-                        $est_res = Database::query("SELECT estado FROM $tabla WHERE id = ?", [$id]);
-                        $est_fila = Database::fetch($est_res);
-                        $est_actual = $est_fila ? $est_fila['estado'] : '';
-
-                        if ($est_actual === 'Inactivo') {
-                            Database::query("UPDATE $tabla SET estado = 'Papelera' WHERE id = ?", [$id]);
-                            self::logBitacora('Mover a Papelera', "Movió a papelera $nombre_reg ($modulo_post)", $tabla, $id);
-                        } else {
-                            Database::query("UPDATE $tabla SET estado = 'Inactivo' WHERE id = ?", [$id]);
-                            self::logBitacora('Desactivar', "Desactivó $nombre_reg ($modulo_post)", $tabla, $id);
-                        }
+                if ($tabla === 'losses') {
+                    $p_res = Database::query("SELECT product_id, quantity, status FROM losses WHERE id = ?", [$id]);
+                    $p_row = Database::fetch($p_res);
+                    if ($p_row && ($p_row['status'] ?? 'Disponible') !== 'Inactivo') {
+                        Database::query("UPDATE products SET stock = stock + ? WHERE id = ?", [intval($p_row['quantity']), intval($p_row['product_id'])]);
+                    }
+                } elseif ($tabla === 'orders') {
+                    $ped_res = Database::query("SELECT status FROM orders WHERE id = ?", [$id]);
+                    $ped_row = Database::fetch($ped_res);
+                    if ($ped_row && ($ped_row['status'] ?? '') === 'Completado') {
+                        self::ajustarStockPedido($id, 'sumar');
                     }
                 }
+
+                $col_nom = ($tabla === 'orders') ? 'id' : (($tabla === 'documents') ? 'file_name' : (($tabla === 'losses') ? 'reason' : 'name'));
+                $nom_res = Database::query("SELECT $col_nom FROM $tabla WHERE id=?", [$id]);
+                $nom_fila = Database::fetch($nom_res);
+                $nombre_reg = $nom_fila ? ($tabla === 'orders' ? "Pedido #" . $nom_fila[$col_nom] : $nom_fila[$col_nom]) : "ID $id";
+                
+                Database::query("UPDATE $tabla SET status = 'Inactivo' WHERE id = ?", [$id]);
+                self::logBitacora('Desactivar', "Desactivó $nombre_reg ($modulo_post)", $tabla, $id);
+                
                 header("Location: index.php?action=admin&vista=$modulo_post&exito=1");
                 exit();
             }
         }
-        
-        if ($accion === 'eliminar_permanente' && $rol_usuario !== 'vendedor') {
-            $id = intval($_POST['id']);
-            $modulo_orig = $_POST['modulo_orig'] ?? '';
-            $tabla = match($modulo_orig) {
-                'Productos' => 'productos',
-                'MateriaPrima' => 'materia_prima',
-                'Perdidas' => 'perdidas',
-                'Cliente', 'Proveedor', 'Clientes', 'Proveedores' => 'contactos',
-                'Personal' => 'usuarios',
-                'Pedidos' => 'pedidos',
-                'Documentos' => 'documentos',
-                default => ''
-            };
-            if ($tabla) {
-                if ($modulo_orig === 'Perdidas') {
-                    // Para perdidas, buscar el nombre del producto asociado
-                    $nom_res = Database::query("SELECT CONCAT(pr.nombre, ' (', p.cantidad, ' uds)') as nombre FROM perdidas p JOIN productos pr ON p.id_producto = pr.id WHERE p.id=?", [$id]);
-                } else if ($modulo_orig === 'Pedidos') {
-                    $nom_res = Database::query("SELECT id as nombre FROM pedidos WHERE id=?", [$id]);
-                } else if ($modulo_orig === 'Documentos') {
-                    $nom_res = Database::query("SELECT nombre_archivo as nombre FROM documentos WHERE id=?", [$id]);
-                } else {
-                    $nom_res = Database::query("SELECT nombre FROM $tabla WHERE id=?", [$id]);
-                }
-                
-                $nom_fila = Database::fetch($nom_res);
-                $nombre_reg = $nom_fila ? ($modulo_orig === 'Pedidos' ? "Pedido #" . $nom_fila['nombre'] : ($nom_fila['nombre'] ?? "ID $id")) : "ID $id";
-                
-                if ($modulo_orig === 'Pedidos') {
-                    Database::query("DELETE FROM detalles_pedido WHERE id_pedido = ?", [$id]);
-                } else if (in_array($modulo_orig, ['Cliente', 'Proveedor', 'Clientes', 'Proveedores'])) {
-                    Database::query("UPDATE pedidos SET id_contacto = NULL WHERE id_contacto = ?", [$id]);
-                } else if ($modulo_orig === 'Productos') {
-                    Database::query("UPDATE detalles_pedido SET id_producto = NULL WHERE id_producto = ?", [$id]);
-                    Database::query("UPDATE perdidas SET id_producto = NULL WHERE id_producto = ?", [$id]);
-                } else if ($modulo_orig === 'Documentos') {
-                    Documento::eliminarPermanente($id);
-                    self::logBitacora('Eliminar permanente', "Eliminó definitivamente documento $nombre_reg", 'documentos', $id);
-                    header("Location: index.php?action=admin&vista=Papelera&exito=1");
-                    exit();
-                }
-                
-                Database::query("DELETE FROM $tabla WHERE id = ?", [$id]);
-                self::logBitacora('Eliminar Permanente', "Eliminó definitivamente $nombre_reg ($modulo_orig)", $tabla, $id);
-                header("Location: index.php?action=admin&vista=Papelera&exito=1");
-                exit();
-            }
-        }
 
+        // -------------------- MODULO: PRODUCTOS (Crear y Editar) --------------------
         if ($accion === 'guardar_producto' && $rol_usuario !== 'vendedor') {
             $id = intval($_POST['id'] ?? 0);
             $nombre = trim($_POST['nombre']);
@@ -690,13 +639,21 @@ class AdminController {
             $aplica_iva = intval($_POST['aplica_iva'] ?? 0);
             $codigo = !empty(trim($_POST['codigo'] ?? '')) ? trim($_POST['codigo']) : null;
             $precio_usd = floatval($_POST['precio_usd'] ?? 0);
-            // precio (Bs.) y costo (Bs.) se recalculan desde USD × tasa
+            $precio_in = floatval($_POST['precio'] ?? 0);
+            // precio (Bs.) y costo (Bs.) se sincronizan bidireccionalmente segun tasa actual
             $tasa_actual = 0;
-            $tasa_res = Database::query("SELECT valor FROM sistema_config WHERE clave = 'tasa_sync_anterior'");
+            $tasa_res = Database::query("SELECT config_value FROM system_config WHERE config_key = 'tasa_sync_anterior'");
             $tasa_row = Database::fetch($tasa_res);
-            if ($tasa_row) $tasa_actual = floatval($tasa_row['valor']);
+            if ($tasa_row) $tasa_actual = floatval($tasa_row['config_value']);
             if ($tasa_actual <= 0) $tasa_actual = DivisasHelper::obtenerTasas()['usd'];
-            $precio_bs = round($precio_usd * $tasa_actual, 2);
+            if ($precio_usd > 0) {
+                $precio_bs = round($precio_usd * $tasa_actual, 2);
+            } elseif ($precio_in > 0) {
+                $precio_bs = $precio_in;
+                $precio_usd = round($precio_in / $tasa_actual, 2);
+            } else {
+                $precio_bs = 0;
+            }
             if ($costo_usd > 0) {
                 $costo = round($costo_usd * $tasa_actual, 2);
             } elseif ($costo > 0) {
@@ -730,7 +687,7 @@ class AdminController {
             }
 
             if ($codigo !== null) {
-                $dup_count = Database::fetchColumn("SELECT COUNT(*) FROM productos WHERE codigo = ? AND id != ?", [$codigo, $id]);
+                $dup_count = Database::fetchColumn("SELECT COUNT(*) FROM products WHERE code = ? AND id != ?", [$codigo, $id]);
                 if ($dup_count > 0) {
                     header("Location: index.php?action=admin&vista=$modulo_post&exito=0&error=" . urlencode("El código '$codigo' ya está en uso por otro producto."));
                     exit();
@@ -742,14 +699,14 @@ class AdminController {
 
             if ($id > 0) {
                 // Obtener stock anterior para decidir estado
-                $old_res = Database::query("SELECT stock FROM productos WHERE id=?", [$id]);
+                $old_res = Database::query("SELECT stock FROM products WHERE id=?", [$id]);
                 $old_row = Database::fetch($old_res);
                 $old_stock = $old_row ? intval($old_row['stock']) : 0;
                 $estado = $_POST['estado'] ?? null;
                 if ($estado === null) {
-                    $cur_res = Database::query("SELECT estado FROM productos WHERE id=?", [$id]);
+                    $cur_res = Database::query("SELECT status FROM products WHERE id=?", [$id]);
                     $cur_row = Database::fetch($cur_res);
-                    $estado = $cur_row ? $cur_row['estado'] : 'Disponible';
+                    $estado = $cur_row ? $cur_row['status'] : 'Disponible';
                 }
                 // Solo auto-asignar si el stock cruza la frontera de 0
                 if (($old_stock <= 0 && $stock > 0) || ($old_stock > 0 && $stock <= 0)) {
@@ -760,22 +717,23 @@ class AdminController {
                     if (file_exists($old_path)) { @unlink($old_path); }
                 }
                 Database::query(
-                    "UPDATE productos SET nombre=?, descripcion=?, codigo=?, precio=?, precio_usd=?, aplica_iva=?, costo=?, costo_usd=?, stock=?, stock_minimo=?, tipo=?, estado=?, categoria_id=?, peso=?, imagen=? WHERE id=?",
+                    "UPDATE products SET name=?, description=?, code=?, price=?, price_usd=?, tax_applicable=?, cost=?, cost_usd=?, stock=?, min_stock=?, type=?, status=?, category_id=?, weight=?, image=? WHERE id=?",
                     [$nombre, $descripcion, $codigo, $precio_bs, $precio_usd, $aplica_iva, $costo, $costo_usd, $stock, $stock_minimo, $tipo, $estado, $cat_id, $peso, $img_ruta, $id]
                 );
-                self::logBitacora('Editar producto', "Editó producto $nombre (ID $id)", 'productos', $id);
+                self::logBitacora('Editar producto', "Editó producto $nombre (ID $id)", 'products', $id);
             } else {
                 Database::query(
-                    "INSERT INTO productos (nombre, descripcion, codigo, precio, precio_usd, aplica_iva, costo, costo_usd, stock, stock_minimo, tipo, estado, categoria_id, peso, imagen) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO products (name, description, code, price, price_usd, tax_applicable, cost, cost_usd, stock, min_stock, type, status, category_id, weight, image) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     [$nombre, $descripcion, $codigo, $precio_bs, $precio_usd, $aplica_iva, $costo, $costo_usd, $stock, $stock_minimo, $tipo, $estado_auto, $cat_id, $peso, $img_ruta]
                 );
                 $nuevo_id = Database::insertId();
-                self::logBitacora('Crear producto', "Creó producto $nombre", 'productos', $nuevo_id);
+                self::logBitacora('Crear producto', "Creó producto $nombre", 'products', $nuevo_id);
             }
             header("Location: index.php?action=admin&vista=$modulo_post&exito=1");
             exit();
         }
 
+        // -------------------- MODULO: CLIENTES Y PROVEEDORES (Contactos) --------------------
         if ($accion === 'guardar_contacto' && $rol_usuario !== 'vendedor') {
             $id = intval($_POST['id']);
             $nombre = trim($_POST['nombre']);
@@ -793,32 +751,28 @@ class AdminController {
 
             // Verificación de contraseña al registrar o guardar cliente/proveedor
             if (in_array($tipo, ['Cliente', 'Proveedor'])) {
-                $tiempo_confirmado = $_SESSION['clave_confirmada_tiempo'] ?? 0;
-                if (time() - $tiempo_confirmado > 300) {
-                    header("Location: index.php?action=admin&vista=$modulo_post&exito=0&error=" . urlencode("Se requiere confirmación con contraseña para guardar " . strtolower($tipo) . "s."));
-                    exit();
-                }
-                unset($_SESSION['clave_confirmada_tiempo']);
+                self::verificarClaveConfirmada($modulo_post, "Se requiere confirmación con contraseña para guardar " . strtolower($tipo) . "s.");
             }
 
             if ($id > 0) {
                 Database::query(
-                    "UPDATE contactos SET nombre=?, tipo=?, categoria=?, cedula=?, telefono=?, correo=?, direccion=?, banco=?, cuenta_bancaria=?, pago_movil_banco=?, pago_movil_telefono=?, pago_movil_cedula=? WHERE id=?", 
+                    "UPDATE contacts SET name=?, type=?, category=?, id_number=?, phone=?, email=?, address=?, bank=?, bank_account=?, mobile_payment_bank=?, mobile_payment_phone=?, mobile_payment_id=? WHERE id=?", 
                     [$nombre, $tipo, $categoria, $cedula, $tel, $correo, $direccion, $banco, $cuenta_bancaria, $pago_movil_banco, $pago_movil_telefono, $pago_movil_cedula, $id]
                 );
-                self::logBitacora('Editar contacto', "Editó $tipo $nombre (ID $id)", 'contactos', $id);
+                self::logBitacora('Editar contacto', "Editó $tipo $nombre (ID $id)", 'contacts', $id);
             } else {
                 Database::query(
-                    "INSERT INTO contactos (nombre, tipo, categoria, cedula, telefono, correo, direccion, banco, cuenta_bancaria, pago_movil_banco, pago_movil_telefono, pago_movil_cedula) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", 
+                    "INSERT INTO contacts (name, type, category, id_number, phone, email, address, bank, bank_account, mobile_payment_bank, mobile_payment_phone, mobile_payment_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)", 
                     [$nombre, $tipo, $categoria, $cedula, $tel, $correo, $direccion, $banco, $cuenta_bancaria, $pago_movil_banco, $pago_movil_telefono, $pago_movil_cedula]
                 );
                 $nuevo_id = Database::insertId();
-                self::logBitacora('Crear contacto', "Creó $tipo $nombre", 'contactos', $nuevo_id);
+                self::logBitacora('Crear contacto', "Creó $tipo $nombre", 'contacts', $nuevo_id);
             }
             header("Location: index.php?action=admin&vista=$modulo_post&exito=1");
             exit();
         }
 
+        // -------------------- MODULO: MATERIA PRIMA (Insumos) --------------------
         if ($accion === 'guardar_materiaprima') {
             $id = intval($_POST['id']);
             $nombre = trim($_POST['nombre']);
@@ -827,24 +781,20 @@ class AdminController {
             $minimo = floatval($_POST['minimo'] ?? 5);
             $id_proveedor = !empty($_POST['id_proveedor']) ? intval($_POST['id_proveedor']) : null;
             if ($id > 0) {
-                Database::query("UPDATE materia_prima SET nombre=?, cantidad=?, unidad=?, minimo=?, id_proveedor=? WHERE id=?", [$nombre, $cantidad, $unidad, $minimo, $id_proveedor, $id]);
-                self::logBitacora('Editar insumo', "Editó insumo $nombre (ID $id)", 'materia_prima', $id);
+                Database::query("UPDATE raw_materials SET name=?, quantity=?, unit=?, min_quantity=?, supplier_id=? WHERE id=?", [$nombre, $cantidad, $unidad, $minimo, $id_proveedor, $id]);
+                self::logBitacora('Editar insumo', "Editó insumo $nombre (ID $id)", 'raw_materials', $id);
             } else {
-                Database::query("INSERT INTO materia_prima (nombre, cantidad, unidad, minimo, id_proveedor) VALUES (?, ?, ?, ?, ?)", [$nombre, $cantidad, $unidad, $minimo, $id_proveedor]);
+                Database::query("INSERT INTO raw_materials (name, quantity, unit, min_quantity, supplier_id) VALUES (?, ?, ?, ?, ?)", [$nombre, $cantidad, $unidad, $minimo, $id_proveedor]);
                 $nuevo_id = Database::insertId();
-                self::logBitacora('Crear insumo', "Creó insumo $nombre", 'materia_prima', $nuevo_id);
+                self::logBitacora('Crear insumo', "Creó insumo $nombre", 'raw_materials', $nuevo_id);
             }
             header("Location: index.php?action=admin&vista=MateriaPrima&exito=1");
             exit();
         }
 
+        // -------------------- MODULO: PERSONAL (Usuarios y Roles) --------------------
         if ($accion === 'guardar_usuario' && $rol_usuario === 'admin') {
-            $tiempo_confirmado = $_SESSION['clave_confirmada_tiempo'] ?? 0;
-            if (time() - $tiempo_confirmado > 300) {
-                header("Location: index.php?action=admin&vista=Personal&exito=0&error=" . urlencode("Se requiere confirmación con contraseña para guardar personal."));
-                exit();
-            }
-            unset($_SESSION['clave_confirmada_tiempo']);
+            self::verificarClaveConfirmada('Personal', 'Se requiere confirmación con contraseña para guardar personal.');
 
             $id = intval($_POST['id']);
             $nombre = trim($_POST['nombre']);
@@ -859,33 +809,45 @@ class AdminController {
             $pago_movil_telefono = trim($_POST['pago_movil_telefono'] ?? '');
             $pago_movil_cedula = trim($_POST['pago_movil_cedula'] ?? '');
 
+            if ($correo !== '') {
+                $dup_email = Database::fetchColumn("SELECT COUNT(*) FROM users WHERE email = ? AND id != ?", [$correo, $id]);
+                if ($dup_email > 0) {
+                    header("Location: index.php?action=admin&vista=Personal&exito=0&error=" . urlencode("El correo '$correo' ya está registrado por otro usuario."));
+                    exit();
+                }
+            }
+
             if ($id > 0) {
                 if ($clave) {
                     $clave_hash = password_hash($clave, PASSWORD_DEFAULT);
                     Database::query(
-                        "UPDATE usuarios SET nombre=?, cedula=?, telefono=?, correo=?, contrasena=?, rol=?, banco=?, cuenta_bancaria=?, pago_movil_banco=?, pago_movil_telefono=?, pago_movil_cedula=? WHERE id=?", 
+                        "UPDATE users SET name=?, id_number=?, phone=?, email=?, password=?, role=?, bank=?, bank_account=?, mobile_payment_bank=?, mobile_payment_phone=?, mobile_payment_id=? WHERE id=?", 
                         [$nombre, $cedula, $telefono, $correo, $clave_hash, $rol, $banco, $cuenta_bancaria, $pago_movil_banco, $pago_movil_telefono, $pago_movil_cedula, $id]
                     );
                 } else {
                     Database::query(
-                        "UPDATE usuarios SET nombre=?, cedula=?, telefono=?, correo=?, rol=?, banco=?, cuenta_bancaria=?, pago_movil_banco=?, pago_movil_telefono=?, pago_movil_cedula=? WHERE id=?", 
+                        "UPDATE users SET name=?, id_number=?, phone=?, email=?, role=?, bank=?, bank_account=?, mobile_payment_bank=?, mobile_payment_phone=?, mobile_payment_id=? WHERE id=?", 
                         [$nombre, $cedula, $telefono, $correo, $rol, $banco, $cuenta_bancaria, $pago_movil_banco, $pago_movil_telefono, $pago_movil_cedula, $id]
                     );
                 }
-                self::logBitacora('Editar usuario', "Editó usuario $nombre (ID $id)", 'usuarios', $id);
+                self::logBitacora('Editar usuario', "Editó usuario $nombre (ID $id)", 'users', $id);
             } elseif ($nombre && $correo && $clave) {
                 $clave_hash = password_hash($clave, PASSWORD_DEFAULT);
                 Database::query(
-                    "INSERT INTO usuarios (nombre, cedula, telefono, correo, contrasena, rol, banco, cuenta_bancaria, pago_movil_banco, pago_movil_telefono, pago_movil_cedula) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO users (name, id_number, phone, email, password, role, bank, bank_account, mobile_payment_bank, mobile_payment_phone, mobile_payment_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     [$nombre, $cedula, $telefono, $correo, $clave_hash, $rol, $banco, $cuenta_bancaria, $pago_movil_banco, $pago_movil_telefono, $pago_movil_cedula]
                 );
                 $nuevo_id = Database::insertId();
-                self::logBitacora('Crear usuario', "Creó usuario $nombre (rol: $rol)", 'usuarios', $nuevo_id);
+                self::logBitacora('Crear usuario', "Creó usuario $nombre (rol: $rol)", 'users', $nuevo_id);
+            } else {
+                header("Location: index.php?action=admin&vista=Personal&exito=0&error=" . urlencode("Completa nombre, correo y contraseña para registrar el usuario."));
+                exit();
             }
             header("Location: index.php?action=admin&vista=Personal&exito=1");
             exit();
         }
 
+        // -------------------- MODULO: PEDIDOS Y DETALLES DE VENTA --------------------
         if ($accion === 'guardar_pedido') {
             $id = intval($_POST['id']);
             $id_cont = intval($_POST['id_contacto']);
@@ -897,14 +859,19 @@ class AdminController {
             $user_id = Session::id();
             $items_json = $_POST['items_json'] ?? '[]';
             $items = json_decode($items_json, true) ?: [];
+            $valid_items = array_filter($items, fn($it) => intval($it['id_producto'] ?? 0) > 0 && intval($it['cantidad'] ?? 0) > 0);
+            if (empty($valid_items)) {
+                header("Location: index.php?action=admin&vista=Pedidos&exito=0&error=" . urlencode("Debes agregar al menos un producto al pedido."));
+                exit();
+            }
             // Determinar estado anterior si es edición
             $ant_estado = null;
             $old_items = [];
             if ($id > 0) {
-                $anterior_res = Database::query("SELECT estado FROM pedidos WHERE id=?", [$id]);
+                $anterior_res = Database::query("SELECT status FROM orders WHERE id=?", [$id]);
                 $anterior = Database::getResult($anterior_res);
-                $ant_estado = ($anterior && $f = mysqli_fetch_assoc($anterior)) ? $f['estado'] : null;
-                $old_res = Database::query("SELECT id_producto, cantidad FROM detalles_pedido WHERE id_pedido = ?", [$id]);
+                $ant_estado = ($anterior && $f = mysqli_fetch_assoc($anterior)) ? $f['status'] : null;
+                $old_res = Database::query("SELECT product_id, quantity FROM order_items WHERE order_id = ?", [$id]);
                 $old_items = Database::fetchAll($old_res);
             }
             // Validar stock disponible (solo si no es edición de pedido ya Completado)
@@ -913,7 +880,7 @@ class AdminController {
                     $pid = intval($it['id_producto'] ?? 0);
                     $cant = intval($it['cantidad'] ?? 0);
                     if ($pid <= 0 || $cant <= 0) continue;
-                    $stock_res = Database::query("SELECT stock FROM productos WHERE id = ?", [$pid]);
+                    $stock_res = Database::query("SELECT stock FROM products WHERE id = ?", [$pid]);
                     $stock_row = Database::fetch($stock_res);
                     $stock_actual = $stock_row ? intval($stock_row['stock']) : 0;
                     if ($cant > $stock_actual) {
@@ -930,16 +897,16 @@ class AdminController {
                 $total += $ivaRate > 0 ? round($subBase * (1 + $ivaRate / 100), 2) : $subBase;
             }
             if ($id > 0) {
-                Database::query("UPDATE pedidos SET total=?, id_contacto=?, estado=?, tipo_entrega=?, direccion=? WHERE id=?", [$total, $id_cont_val, $estado, $tipo_entrega, $direccion, $id]);
+                Database::query("UPDATE orders SET total=?, contact_id=?, status=?, delivery_type=?, address=? WHERE id=?", [$total, $id_cont_val, $estado, $tipo_entrega, $direccion, $id]);
                 // Reemplazar detalles
-                Database::query("DELETE FROM detalles_pedido WHERE id_pedido = ?", [$id]);
+                Database::query("DELETE FROM order_items WHERE order_id = ?", [$id]);
                 foreach ($items as $it) {
                     $id_prod = intval($it['id_producto'] ?? 0);
                     $cantidad = intval($it['cantidad'] ?? 0);
                     $precio = floatval($it['precio_unitario'] ?? 0);
                     $iva_it = floatval($it['iva'] ?? 0);
                     if ($id_prod > 0 && $cantidad > 0) {
-                        Database::query("INSERT INTO detalles_pedido (id_pedido, id_producto, cantidad, precio_unitario, iva_aplicado) VALUES (?, ?, ?, ?, ?)", [$id, $id_prod, $cantidad, $precio, $iva_it]);
+                        Database::query("INSERT INTO order_items (order_id, product_id, quantity, unit_price, applied_tax) VALUES (?, ?, ?, ?, ?)", [$id, $id_prod, $cantidad, $precio, $iva_it]);
                     }
                 }
                 // Ajustar stock según cambio de estado
@@ -948,18 +915,18 @@ class AdminController {
                 } elseif ($ant_estado === 'Completado' && $estado !== 'Completado') {
                     // Restaurar stock usando los items viejos
                     foreach ($old_items as $oit) {
-                        $pid = intval($oit['id_producto']);
-                        $cant = intval($oit['cantidad']);
+                        $pid = intval($oit['product_id']);
+                        $cant = intval($oit['quantity']);
                         if ($pid > 0 && $cant > 0) {
-                            Database::query("UPDATE productos SET stock = stock + ? WHERE id = ?", [$cant, $pid]);
+                            Database::query("UPDATE products SET stock = stock + ? WHERE id = ?", [$cant, $pid]);
                         }
                     }
                 } elseif ($ant_estado === 'Completado' && $estado === 'Completado') {
                     // Delta: comparar items viejos vs nuevos para ajustar stock
                     $old_map = [];
                     foreach ($old_items as $oit) {
-                        $pid = intval($oit['id_producto']);
-                        $old_map[$pid] = ($old_map[$pid] ?? 0) + intval($oit['cantidad']);
+                        $pid = intval($oit['product_id']);
+                        $old_map[$pid] = ($old_map[$pid] ?? 0) + intval($oit['quantity']);
                     }
                     $new_map = [];
                     foreach ($items as $it) {
@@ -975,15 +942,15 @@ class AdminController {
                         $new_qty = $new_map[$pid] ?? 0;
                         $delta = $new_qty - $old_qty;
                         if ($delta > 0) {
-                            Database::query("UPDATE productos SET stock = stock - ? WHERE id = ?", [$delta, $pid]);
+                            Database::query("UPDATE products SET stock = stock - ? WHERE id = ?", [$delta, $pid]);
                         } elseif ($delta < 0) {
-                            Database::query("UPDATE productos SET stock = stock + ? WHERE id = ?", [-$delta, $pid]);
+                            Database::query("UPDATE products SET stock = stock + ? WHERE id = ?", [-$delta, $pid]);
                         }
                     }
                 }
-                self::logBitacora('Editar pedido', "Editó pedido #$id (total: Bs.$total, estado: $estado, entrega: $tipo_entrega)", 'pedidos', $id);
+                self::logBitacora('Editar pedido', "Editó pedido #$id (total: Bs.$total, estado: $estado, entrega: $tipo_entrega)", 'orders', $id);
             } else {
-                Database::query("INSERT INTO pedidos (total, id_contacto, estado, tipo_entrega, direccion) VALUES (?, ?, ?, ?, ?)", [$total, $id_cont_val, $estado, $tipo_entrega, $direccion]);
+                Database::query("INSERT INTO orders (total, contact_id, status, delivery_type, address) VALUES (?, ?, ?, ?, ?)", [$total, $id_cont_val, $estado, $tipo_entrega, $direccion]);
                 $nuevo_id = Database::insertId();
                 foreach ($items as $it) {
                     $id_prod = intval($it['id_producto'] ?? 0);
@@ -991,36 +958,15 @@ class AdminController {
                     $precio = floatval($it['precio_unitario'] ?? 0);
                     $iva_it = floatval($it['iva'] ?? 0);
                     if ($id_prod > 0 && $cantidad > 0) {
-                        Database::query("INSERT INTO detalles_pedido (id_pedido, id_producto, cantidad, precio_unitario, iva_aplicado) VALUES (?, ?, ?, ?, ?)", [$nuevo_id, $id_prod, $cantidad, $precio, $iva_it]);
+                        Database::query("INSERT INTO order_items (order_id, product_id, quantity, unit_price, applied_tax) VALUES (?, ?, ?, ?, ?)", [$nuevo_id, $id_prod, $cantidad, $precio, $iva_it]);
                     }
                 }
                 if ($estado === 'Completado') {
                     self::ajustarStockPedido($nuevo_id, 'restar');
                 }
-                self::logBitacora('Crear pedido', "Creó pedido #$nuevo_id (total: Bs.$total, estado: $estado, entrega: $tipo_entrega)", 'pedidos', $nuevo_id);
+                self::logBitacora('Crear pedido', "Creó pedido #$nuevo_id (total: Bs.$total, estado: $estado, entrega: $tipo_entrega)", 'orders', $nuevo_id);
             }
             header("Location: index.php?action=admin&vista=Pedidos&exito=1");
-            exit();
-        }
-
-        if ($accion === 'cambiar_estado') {
-            $id = intval($_POST['id']);
-            $nuevo = $_POST['nuevo_estado'];
-            $v = $_POST['vista_actual'];
-            $anterior_res = Database::query("SELECT estado FROM pedidos WHERE id=?", [$id]);
-            $anterior = Database::getResult($anterior_res);
-            $ant_estado = ($anterior && $f = mysqli_fetch_assoc($anterior)) ? $f['estado'] : null;
-            $user_id = Session::id();
-            Database::query("UPDATE pedidos SET estado=? WHERE id=?", [$nuevo, $id]);
-            if ($ant_estado && $ant_estado !== $nuevo) {
-                if ($ant_estado === 'Completado' && $nuevo !== 'Completado') {
-                    self::ajustarStockPedido($id, 'sumar');
-                } elseif ($ant_estado !== 'Completado' && $nuevo === 'Completado') {
-                    self::ajustarStockPedido($id, 'restar');
-                }
-            }
-            self::logBitacora('Cambiar estado', "Cambió pedido #$id: $ant_estado → $nuevo", 'pedidos', $id);
-            header("Location: index.php?action=admin&vista=$v&exito=1");
             exit();
         }
 
@@ -1029,22 +975,18 @@ class AdminController {
             $actual = $_POST['estado_actual'];
             $nuevo = ($actual === 'Disponible') ? 'Agotado' : 'Disponible';
             if ($actual === 'Disponible') {
-                $tiempo_confirmado = $_SESSION['clave_confirmada_tiempo'] ?? 0;
-                if (time() - $tiempo_confirmado > 300) {
-                    header("Location: index.php?action=admin&vista=Productos&exito=0&error=" . urlencode("Se requiere confirmación con contraseña para desactivar la disponibilidad del producto."));
-                    exit();
-                }
-                unset($_SESSION['clave_confirmada_tiempo']);
+                self::verificarClaveConfirmada('Productos', 'Se requiere confirmación con contraseña para desactivar la disponibilidad del producto.');
             }
-            Database::query("UPDATE productos SET estado=? WHERE id=?", [$nuevo, $id]);
-            $nom_res = Database::query("SELECT nombre FROM productos WHERE id=?", [$id]);
+            Database::query("UPDATE products SET status=? WHERE id=?", [$nuevo, $id]);
+            $nom_res = Database::query("SELECT name FROM products WHERE id=?", [$id]);
             $nom_fila = Database::fetch($nom_res);
-            $nombre_prod = $nom_fila ? $nom_fila['nombre'] : "ID $id";
-            self::logBitacora('Toggle producto', "Cambió $nombre_prod: $actual → $nuevo", 'productos', $id);
+            $nombre_prod = $nom_fila ? $nom_fila['name'] : "ID $id";
+            self::logBitacora('Toggle producto', "Cambió $nombre_prod: $actual → $nuevo", 'products', $id);
             header("Location: index.php?action=admin&vista=Productos&exito=1");
             exit();
         }
 
+        // -------------------- MODULO: CATEGORIAS (Crear y Editar) --------------------
         if ($accion === 'guardar_categoria' && $rol_usuario === 'admin') {
             $id = intval($_POST['id'] ?? 0);
             $nombre = trim($_POST['nombre']);
@@ -1052,133 +994,177 @@ class AdminController {
             $orden = intval($_POST['orden'] ?? 0);
             if ($id > 0) {
                 Categoria::update($id, ['nombre' => $nombre, 'descripcion' => $descripcion, 'orden' => $orden]);
-                self::logBitacora('Editar categoría', "Editó categoría $nombre (ID $id)", 'categorias', $id);
+                self::logBitacora('Editar categoría', "Editó categoría $nombre (ID $id)", 'categories', $id);
             } else {
                 Categoria::create(['nombre' => $nombre, 'descripcion' => $descripcion, 'orden' => $orden]);
-                self::logBitacora('Crear categoría', "Creó categoría $nombre", 'categorias');
+                self::logBitacora('Crear categoría', "Creó categoría $nombre", 'categories');
             }
             header("Location: index.php?action=admin&vista=Categorias&exito=1");
             exit();
         }
 
-        if ($accion === 'eliminar_categoria' && $rol_usuario === 'admin') {
-            $id = intval($_POST['id']);
-            $nom_res = Database::query("SELECT nombre FROM categorias WHERE id=?", [$id]);
-            $nom_fila = Database::fetch($nom_res);
-            $nombre_cat = $nom_fila ? $nom_fila['nombre'] : "ID $id";
-            Categoria::delete($id);
-            self::logBitacora('Eliminar categoría', "Eliminó categoría $nombre_cat (ID $id)", 'categorias', $id);
-            header("Location: index.php?action=admin&vista=Categorias&exito=1");
-            exit();
-        }
-
+        // -------------------- MODULO: REACTIVAR REGISTROS --------------------
         if ($accion === 'activar' && $rol_usuario !== 'vendedor') {
             $id = intval($_POST['id']);
             $modulo_orig = $_POST['modulo_orig'] ?? $vista;
             if ($modulo_orig === 'Productos') {
-                $tabla = 'productos';
+                $tabla = 'products';
                 $estado_restaurar = 'Disponible';
-                $columna_nombre = 'nombre';
+                $columna_nombre = 'name';
             } elseif ($modulo_orig === 'Documentos') {
-                $tabla = 'documentos';
-                $columna_nombre = 'nombre_archivo';
+                $tabla = 'documents';
+                $columna_nombre = 'file_name';
                 $estado_restaurar = 'Activo';
             } elseif ($modulo_orig === 'MateriaPrima') {
-                $tabla = 'materia_prima';
-                $columna_nombre = 'nombre';
+                $tabla = 'raw_materials';
+                $columna_nombre = 'name';
                 $estado_restaurar = 'Disponible';
             } elseif ($modulo_orig === 'Perdidas') {
-                $tabla = 'perdidas';
-                $columna_nombre = 'motivo'; // usamos motivo como referencia visual
+                $tabla = 'losses';
+                $columna_nombre = 'reason';
                 $estado_restaurar = 'Disponible';
             } elseif ($modulo_orig === 'Personal') {
-                $tabla = 'usuarios';
-                $columna_nombre = 'nombre';
+                $tabla = 'users';
+                $columna_nombre = 'name';
+                $estado_restaurar = 'Activo';
+            } elseif ($modulo_orig === 'Categorias') {
+                $tabla = 'categories';
+                $columna_nombre = 'name';
                 $estado_restaurar = 'Activo';
             } elseif ($modulo_orig === 'Pedidos') {
-                $tabla = 'pedidos';
+                $tabla = 'orders';
                 $columna_nombre = 'id';
                 $estado_restaurar = 'Completado';
             } else {
-                $tabla = 'contactos';
-                $columna_nombre = 'nombre';
+                $tabla = 'contacts';
+                $columna_nombre = 'name';
                 $estado_restaurar = 'Activo';
             }
 
-            if (!isset($columna_nombre)) $columna_nombre = 'nombre';
-            $nom_res = Database::query("SELECT $columna_nombre FROM $tabla WHERE id=?", [$id]);
+            if (!isset($columna_nombre)) $columna_nombre = 'name';
+            $nom_res = Database::query("SELECT $columna_nombre, status FROM $tabla WHERE id=?", [$id]);
             $nom_fila = Database::fetch($nom_res);
+            $est_prev = $nom_fila ? ($nom_fila['status'] ?? '') : '';
             $nombre_reg = $nom_fila ? ($modulo_orig === 'Pedidos' ? "Pedido #" . $nom_fila[$columna_nombre] : $nom_fila[$columna_nombre]) : "ID $id";
-            Database::query("UPDATE $tabla SET estado = ? WHERE id = ?", [$estado_restaurar, $id]);
-            $origen_txt = ($vista === 'Papelera') ? 'desde Papelera' : '';
-            self::logBitacora('Activar', "Habilitó $nombre_reg ($modulo_orig) $origen_txt", $tabla, $id);
-            $redir = ($vista === 'Papelera') ? 'Papelera' : $modulo_orig;
+
+            if ($tabla === 'losses' && $est_prev === 'Inactivo') {
+                $p_res = Database::query("SELECT product_id, quantity FROM losses WHERE id = ?", [$id]);
+                $p_row = Database::fetch($p_res);
+                if ($p_row) {
+                    Database::query("UPDATE products SET stock = GREATEST(stock - ?, 0) WHERE id = ?", [intval($p_row['quantity']), intval($p_row['product_id'])]);
+                }
+            } elseif ($tabla === 'orders' && $est_prev === 'Inactivo' && $estado_restaurar === 'Completado') {
+                self::ajustarStockPedido($id, 'restar');
+            }
+
+            Database::query("UPDATE $tabla SET status = ? WHERE id = ?", [$estado_restaurar, $id]);
+            self::logBitacora('Activar', "Habilitó $nombre_reg ($modulo_orig)", $tabla, $id);
+            $redir = $modulo_orig === 'Cliente' ? 'Clientes' : ($modulo_orig === 'Proveedor' ? 'Proveedores' : $modulo_orig);
             header("Location: index.php?action=admin&vista=$redir&exito=1");
             exit();
         }
 
+        // -------------------- MODULO: PERDIDAS E INVENTARIO --------------------
         if ($accion === 'guardar_perdida' && $rol_usuario !== 'vendedor') {
-            $id_producto = intval($_POST['id_producto']);
-            $cantidad = intval($_POST['cantidad']);
-            $motivo = trim($_POST['motivo']);
-            $fecha = $_POST['fecha'] ?? null;
+            $id = intval($_POST['id'] ?? 0);
+            $id_producto = intval($_POST['id_producto'] ?? 0);
+            $cantidad = intval($_POST['cantidad'] ?? 0);
+            $motivo = trim($_POST['motivo'] ?? '');
+            $fecha = trim($_POST['fecha'] ?? '');
             if ($fecha === '') $fecha = null;
             if ($id_producto > 0 && $cantidad > 0 && $motivo) {
-                if ($fecha) {
-                    Database::query(
-                        "INSERT INTO perdidas (id_producto, cantidad, motivo, fecha) VALUES (?, ?, ?, ?)",
-                        [$id_producto, $cantidad, $motivo, $fecha . ' 12:00:00']
-                    );
-                } else {
-                    Database::query(
-                        "INSERT INTO perdidas (id_producto, cantidad, motivo) VALUES (?, ?, ?)",
-                        [$id_producto, $cantidad, $motivo]
-                    );
-                }
-                $nuevo_id = Database::insertId();
-                Database::query(
-                    "UPDATE productos SET stock = GREATEST(stock - ?, 0) WHERE id = ?",
-                    [$cantidad, $id_producto]
-                );
-                $nom_res = Database::query("SELECT nombre FROM productos WHERE id=?", [$id_producto]);
+                $nom_res = Database::query("SELECT name, stock FROM products WHERE id=?", [$id_producto]);
                 $nom_fila = Database::fetch($nom_res);
-                $nombre_prod = $nom_fila ? $nom_fila['nombre'] : "ID $id_producto";
-                self::logBitacora('Registrar pérdida', "Registró pérdida: $cantidad uds de $nombre_prod ($motivo)", 'perdidas', $nuevo_id);
+                $nombre_prod = $nom_fila ? $nom_fila['name'] : "ID $id_producto";
+                $stock_actual = $nom_fila ? intval($nom_fila['stock']) : 0;
+
+                if ($id > 0) {
+                    $old_res = Database::query("SELECT product_id, quantity, status FROM losses WHERE id = ?", [$id]);
+                    $old_p = Database::fetch($old_res);
+                    $est_actual = $old_p ? ($old_p['status'] ?? 'Disponible') : 'Disponible';
+                    $old_prod_id = $old_p ? intval($old_p['product_id']) : 0;
+                    $old_cant = $old_p ? intval($old_p['quantity']) : 0;
+
+                    $stock_disp = $stock_actual + (($est_actual !== 'Inactivo' && $old_prod_id === $id_producto) ? $old_cant : 0);
+                    if ($est_actual !== 'Inactivo' && $cantidad > $stock_disp) {
+                        header("Location: index.php?action=admin&vista=Perdidas&exito=0&error=" . urlencode("La cantidad perdida ($cantidad) supera el stock disponible ($stock_disp) de $nombre_prod."));
+                        exit();
+                    }
+                    if ($est_actual !== 'Inactivo' && $old_prod_id > 0 && $old_cant > 0) {
+                        Database::query("UPDATE products SET stock = stock + ? WHERE id = ?", [$old_cant, $old_prod_id]);
+                    }
+                    if ($fecha) {
+                        Database::query("UPDATE losses SET product_id=?, quantity=?, reason=?, recorded_at=? WHERE id=?", [$id_producto, $cantidad, $motivo, $fecha . ' 12:00:00', $id]);
+                    } else {
+                        Database::query("UPDATE losses SET product_id=?, quantity=?, reason=? WHERE id=?", [$id_producto, $cantidad, $motivo, $id]);
+                    }
+                    if ($est_actual !== 'Inactivo') {
+                        Database::query("UPDATE products SET stock = GREATEST(stock - ?, 0) WHERE id = ?", [$cantidad, $id_producto]);
+                    }
+                    self::logBitacora('Editar pérdida', "Editó pérdida #$id: $cantidad uds de $nombre_prod ($motivo)", 'losses', $id);
+                } else {
+                    if ($cantidad > $stock_actual) {
+                        header("Location: index.php?action=admin&vista=Perdidas&exito=0&error=" . urlencode("La cantidad perdida ($cantidad) supera el stock actual ($stock_actual) de $nombre_prod."));
+                        exit();
+                    }
+                    if ($fecha) {
+                        Database::query(
+                            "INSERT INTO losses (product_id, quantity, reason, recorded_at) VALUES (?, ?, ?, ?)",
+                            [$id_producto, $cantidad, $motivo, $fecha . ' 12:00:00']
+                        );
+                    } else {
+                        Database::query(
+                            "INSERT INTO losses (product_id, quantity, reason) VALUES (?, ?, ?)",
+                            [$id_producto, $cantidad, $motivo]
+                        );
+                    }
+                    $nuevo_id = Database::insertId();
+                    Database::query(
+                        "UPDATE products SET stock = GREATEST(stock - ?, 0) WHERE id = ?",
+                        [$cantidad, $id_producto]
+                    );
+                    self::logBitacora('Registrar pérdida', "Registró pérdida: $cantidad uds de $nombre_prod ($motivo)", 'losses', $nuevo_id);
+                }
             }
             header("Location: index.php?action=admin&vista=Perdidas&exito=1");
             exit();
         }
 
+        // -------------------- MODULO: CONFIGURACION DEL SISTEMA (IVA y Redes) --------------------
         if ($accion === 'guardar_config' && $rol_usuario !== 'vendedor') {
+            self::verificarClaveConfirmada(urlencode('Configuración'), 'Se requiere confirmación con contraseña para guardar la configuración.');
             $nueva_tasa = floatval($_POST['tasa_iva'] ?? 0);
             if ($nueva_tasa < 0) $nueva_tasa = 0;
             if ($nueva_tasa > 100) $nueva_tasa = 100;
             
-            // Insertar o actualizar
-            Database::query("INSERT INTO sistema_config (clave, valor) VALUES ('tasa_iva', ?) ON DUPLICATE KEY UPDATE valor = VALUES(valor)", [(string)$nueva_tasa]);
+            Database::query("INSERT INTO system_config (config_key, config_value) VALUES ('tasa_iva', ?) ON DUPLICATE KEY UPDATE config_value = VALUES(config_value)", [(string)$nueva_tasa]);
             
             $campos_redes = ['social_whatsapp', 'social_instagram', 'social_facebook', 'social_tiktok'];
             foreach($campos_redes as $c) {
                 $v = $_POST[$c] ?? '';
-                Database::query("INSERT INTO sistema_config (clave, valor) VALUES (?, ?) ON DUPLICATE KEY UPDATE valor = VALUES(valor)", [$c, $v]);
+                Database::query("INSERT INTO system_config (config_key, config_value) VALUES (?, ?) ON DUPLICATE KEY UPDATE config_value = VALUES(config_value)", [$c, $v]);
             }
 
-            self::logBitacora('Configurar', "Actualizó la configuración general", 'sistema_config');
-            header("Location: index.php?action=admin&vista=Configuracion&exito=1");
+            self::logBitacora('Configurar', "Actualizó la configuración general", 'system_config');
+            header("Location: index.php?action=admin&vista=" . urlencode('Configuración') . "&exito=1");
             exit();
         }
 
         if ($accion === 'eliminar_perdida' && $rol_usuario !== 'vendedor') {
             $id = intval($_POST['id']);
-            $nom_res = Database::query("SELECT CONCAT(pr.nombre, ' (', p.cantidad, ' uds)') as nombre FROM perdidas p JOIN productos pr ON p.id_producto = pr.id WHERE p.id=?", [$id]);
-            $nom_fila = Database::fetch($nom_res);
-            $nombre_ref = $nom_fila ? $nom_fila['nombre'] : "ID $id";
-            Database::query("UPDATE perdidas SET estado = 'Papelera' WHERE id = ?", [$id]);
-            self::logBitacora('Mover a Papelera', "Movió a Papelera pérdida: $nombre_ref", 'perdidas', $id);
+            $p_res = Database::query("SELECT l.product_id, l.quantity, l.status, CONCAT(pr.name, ' (', l.quantity, ' uds)') as label FROM losses l JOIN products pr ON l.product_id = pr.id WHERE l.id=?", [$id]);
+            $p_fila = Database::fetch($p_res);
+            $nombre_ref = $p_fila ? $p_fila['label'] : "ID $id";
+            if ($p_fila && ($p_fila['status'] ?? 'Disponible') !== 'Inactivo') {
+                Database::query("UPDATE products SET stock = stock + ? WHERE id = ?", [intval($p_fila['quantity']), intval($p_fila['product_id'])]);
+            }
+            Database::query("UPDATE losses SET status = 'Inactivo' WHERE id = ?", [$id]);
+            self::logBitacora('Desactivar', "Desactivó pérdida: $nombre_ref", 'losses', $id);
             header("Location: index.php?action=admin&vista=Perdidas&exito=1");
             exit();
         }
 
+        // -------------------- MODULO: DOCUMENTOS (Subir y Desactivar Archivos) --------------------
         if ($accion === 'guardar_documento' && $rol_usuario !== 'vendedor') {
             $id_contacto = !empty($_POST['id_contacto']) ? intval($_POST['id_contacto']) : null;
             $nombre_archivo = trim($_POST['nombre_archivo']);
@@ -1216,7 +1202,7 @@ class AdminController {
                 'id_usuario' => $id_usuario,
             ];
             $nuevo_id = Documento::create($data);
-            self::logBitacora('Subir documento', "Subió documento $nombre_archivo ($tipo)", 'documentos', $nuevo_id);
+            self::logBitacora('Subir documento', "Subió documento $nombre_archivo ($tipo)", 'documents', $nuevo_id);
             header("Location: index.php?action=admin&vista=Documentos&exito=1");
             exit();
         }
@@ -1224,77 +1210,44 @@ class AdminController {
         if ($accion === 'eliminar_documento' && $rol_usuario !== 'vendedor') {
             $id = intval($_POST['id']);
             $doc = Documento::getById($id);
-            $nombre_doc = $doc ? $doc['nombre_archivo'] : "ID $id";
+            $nombre_doc = $doc ? $doc['file_name'] : "ID $id";
             Documento::delete($id);
-            self::logBitacora('Eliminar documento', "Envió documento $nombre_doc a la papelera", 'documentos', $id);
+            self::logBitacora('Desactivar documento', "Desactivó documento $nombre_doc", 'documents', $id);
             header("Location: index.php?action=admin&vista=Documentos&exito=1");
             exit();
         }
 
+        // -------------------- MODULO: MI PERFIL --------------------
         if ($accion === 'guardar_perfil') {
             $id = Session::id();
             if ($id) {
                 $nombre = trim($_POST['nombre']);
                 $correo = trim($_POST['correo']);
                 $clave = $_POST['clave'] ?? '';
+                $dup_email = Database::fetchColumn("SELECT COUNT(*) FROM users WHERE email = ? AND id != ?", [$correo, $id]);
+                if ($dup_email > 0) {
+                    header("Location: index.php?action=admin&exito=0&error=" . urlencode("El correo '$correo' ya está registrado por otro usuario."));
+                    exit();
+                }
                 if ($clave) {
                     $clave_hash = password_hash($clave, PASSWORD_DEFAULT);
-                    Database::query("UPDATE usuarios SET nombre=?, correo=?, contrasena=? WHERE id=?", [$nombre, $correo, $clave_hash, $id]);
+                    Database::query("UPDATE users SET name=?, email=?, password=? WHERE id=?", [$nombre, $correo, $clave_hash, $id]);
                 } else {
-                    Database::query("UPDATE usuarios SET nombre=?, correo=? WHERE id=?", [$nombre, $correo, $id]);
+                    Database::query("UPDATE users SET name=?, email=? WHERE id=?", [$nombre, $correo, $id]);
                 }
                 Session::set('nombre', $nombre);
                 Session::set('correo', $correo);
-                self::logBitacora('Editar perfil', "Editó su propio perfil (ID $id)", 'usuarios', $id);
+                self::logBitacora('Editar perfil', "Editó su propio perfil (ID $id)", 'users', $id);
             }
             header("Location: index.php?action=admin&exito=1");
             exit();
         }
 
-        if ($accion === 'eliminar_permanente_documento' && $rol_usuario === 'admin') {
-            $id = intval($_POST['id']);
-            $doc = Documento::getById($id);
-            $nombre_doc = $doc ? $doc['nombre_archivo'] : "ID $id";
-            Documento::eliminarPermanente($id);
-            self::logBitacora('Eliminar permanente', "Eliminó definitivamente documento $nombre_doc", 'documentos', $id);
-            header("Location: index.php?action=admin&vista=Papelera&exito=1");
-            exit();
-        }
-
-        if ($accion === 'vaciar_papelera' && $rol_usuario === 'admin') {
-            // Eliminar documentos permanentemente (incluyendo archivos del disco)
-            $docs_res = Database::query("SELECT id FROM documentos WHERE estado = 'Papelera'");
-            $docs_data = Database::getResult($docs_res);
-            while ($doc_row = mysqli_fetch_assoc($docs_data)) {
-                Documento::eliminarPermanente($doc_row['id']);
-            }
-            // Liberar claves foráneas antes de eliminar en bloque
-            Database::query("UPDATE pedidos SET id_contacto = NULL WHERE id_contacto IN (SELECT id FROM contactos WHERE estado = 'Papelera')");
-            Database::query("UPDATE detalles_pedido SET id_producto = NULL WHERE id_producto IN (SELECT id FROM productos WHERE estado = 'Papelera')");
-            Database::query("UPDATE perdidas SET id_producto = NULL WHERE id_producto IN (SELECT id FROM productos WHERE estado = 'Papelera')");
-            
-            // Eliminar dependencias de pedidos inactivos
-            $peds_res = Database::query("SELECT id FROM pedidos WHERE estado = 'Papelera'");
-            $peds_data = Database::getResult($peds_res);
-            while ($ped_row = mysqli_fetch_assoc($peds_data)) {
-                Database::query("DELETE FROM detalles_pedido WHERE id_pedido = ?", [$ped_row['id']]);
-            }
-
-            // Eliminar el resto de tablas directamente
-            Database::query("DELETE FROM productos WHERE estado = 'Papelera'");
-            Database::query("DELETE FROM contactos WHERE estado = 'Papelera'");
-            Database::query("DELETE FROM materia_prima WHERE estado = 'Papelera'");
-            Database::query("DELETE FROM perdidas WHERE estado = 'Papelera'");
-            Database::query("DELETE FROM pedidos WHERE estado = 'Papelera'");
-            Database::query("DELETE FROM usuarios WHERE estado = 'Papelera'");
-
-            self::logBitacora('Vaciar Papelera', 'Vació completamente la papelera del sistema', 'sistema');
-            header("Location: index.php?action=admin&vista=Papelera&exito=1");
-            exit();
-        }
-
     }
 
+    // ============================================================
+    // MODULO: REPORTES EN PDF (Dompdf)
+    // ============================================================
     public static function descargarPDF() {
         Session::redirectIfNotAdmin();
         if (Session::rol() === 'vendedor') {
@@ -1302,178 +1255,92 @@ class AdminController {
             exit();
         }
         $tipo = $_GET['tipo'] ?? '';
-
         require_once __DIR__ . '/../../vendor/autoload.php';
 
-        $sql_clientes = "SELECT c.nombre, c.telefono, c.correo, COUNT(p.id) as total_pedidos, COALESCE(SUM(CASE WHEN p.estado = 'Completado' THEN p.total ELSE 0 END), 0) as total_gastado, MAX(p.fecha) as ultima_compra, COALESCE(AVG(CASE WHEN p.estado = 'Completado' THEN p.total END), 0) as ticket_promedio FROM contactos c LEFT JOIN pedidos p ON c.id = p.id_contacto WHERE c.tipo = 'Cliente' AND c.estado != 'Papelera' GROUP BY c.id ORDER BY total_gastado DESC";
-        $sql_bitacora = "SELECT b.fecha, b.accion, b.descripcion, COALESCE(u.nombre, 'Sistema') as usuario_nombre FROM bitacora b LEFT JOIN usuarios u ON b.id_usuario = u.id ORDER BY b.fecha DESC LIMIT 500";
-        $sql_iva = "SELECT DATE_FORMAT(p.fecha, '%Y-%m') as mes, COUNT(DISTINCT p.id) as num_pedidos, COALESCE(SUM(CASE WHEN dp.iva_aplicado > 0 THEN dp.cantidad * dp.precio_unitario ELSE 0 END), 0) as ventas_gravadas, COALESCE(SUM(CASE WHEN dp.iva_aplicado = 0 THEN dp.cantidad * dp.precio_unitario ELSE 0 END), 0) as ventas_exentas, COALESCE(SUM(CASE WHEN dp.iva_aplicado > 0 THEN ROUND(dp.cantidad * dp.precio_unitario * dp.iva_aplicado / 100, 2) ELSE 0 END), 0) as iva_generado, COALESCE(SUM(dp.cantidad * dp.precio_unitario + CASE WHEN dp.iva_aplicado > 0 THEN (dp.cantidad * dp.precio_unitario * dp.iva_aplicado / 100) ELSE 0 END), 0) as total FROM pedidos p JOIN detalles_pedido dp ON p.id = dp.id_pedido JOIN productos pr ON dp.id_producto = pr.id WHERE p.estado = 'Completado' GROUP BY DATE_FORMAT(p.fecha, '%Y-%m') ORDER BY mes DESC";
-
-        $sql_perdidas = "SELECT pr.nombre as prod_nombre, p.cantidad, p.motivo, DATE_FORMAT(p.fecha, '%d/%m/%Y %H:%i') as fecha_fmt FROM perdidas p JOIN productos pr ON p.id_producto = pr.id WHERE p.estado != 'Papelera' ORDER BY p.fecha DESC";
-
-        $queries = [
-            'R. Clientes' => $sql_clientes,
-            'Bitácora' => $sql_bitacora,
-            'R. IVA' => $sql_iva,
-            'R. Perdidas' => $sql_perdidas,
+        $reportes = [
+            'R. Clientes' => [
+                'titulo'  => 'Reporte de Clientes',
+                'headers' => ['Cliente', 'Teléfono', 'Correo', 'Pedidos', 'Total Gastado', 'Ticket Prom.', 'Última Compra'],
+                'fila'    => fn($r) => [
+                    $r['name'] ?? '', $r['phone'] ?? '', $r['email'] ?? '', $r['total_orders'] ?? 0,
+                    'Bs. ' . number_format($r['total_spent'] ?? 0, 2),
+                    'Bs. ' . number_format($r['avg_ticket'] ?? 0, 2),
+                    !empty($r['last_purchase']) ? date('d/m/Y', strtotime($r['last_purchase'])) : 'N/A',
+                ],
+            ],
+            'R. IVA' => [
+                'titulo'  => 'Reporte de IVA',
+                'headers' => ['Período', 'Pedidos', 'Ventas Gravadas', 'Ventas Exentas', 'IVA Generado', 'Total Facturado'],
+                'fila'    => fn($r) => [
+                    $r['month_period'] ?? '', $r['order_count'] ?? 0,
+                    'Bs. ' . number_format($r['taxed_sales'] ?? 0, 2),
+                    'Bs. ' . number_format($r['exempt_sales'] ?? 0, 2),
+                    'Bs. ' . number_format($r['tax_generated'] ?? 0, 2),
+                    'Bs. ' . number_format($r['total'] ?? 0, 2),
+                ],
+            ],
+            'Bitácora' => [
+                'titulo'  => 'Bitácora del Sistema',
+                'headers' => ['Fecha', 'Acción', 'Descripción', 'Usuario'],
+                'fila'    => fn($r) => [
+                    !empty($r['created_at']) ? date('d/m/Y H:i', strtotime($r['created_at'])) : 'N/A',
+                    $r['action'] ?? '', $r['description'] ?? '', $r['user_name'] ?? 'Sistema',
+                ],
+            ],
+            'R. Perdidas' => [
+                'titulo'  => 'Reporte de Perdidas',
+                'headers' => ['Producto', 'Cantidad', 'Costo Pérdida', 'Motivo', 'Fecha'],
+                'fila'    => fn($r) => [
+                    $r['product_name'] ?? '', intval($r['quantity'] ?? 0) . ' uds',
+                    'Bs. ' . number_format($r['total_cost'] ?? 0, 2),
+                    $r['reason'] ?? '', $r['date_fmt'] ?? '',
+                ],
+            ],
         ];
 
-        $style = '<style>
-            body { font-family: DejaVu Sans, sans-serif; font-size: 10px; }
-            h1 { text-align: center; font-size: 18px; margin-bottom: 5px; color: #dc3545; }
-            h2 { font-size: 14px; color: #333; margin-top: 25px; margin-bottom: 8px; border-bottom: 2px solid #dc3545; padding-bottom: 3px; }
-            p.fecha { text-align: center; font-size: 10px; color: #666; margin-bottom: 20px; }
-            table { width: 100%; border-collapse: collapse; margin-top: 10px; }
-            th { background: #dc3545; color: white; padding: 6px 8px; text-align: left; font-size: 9px; text-transform: uppercase; }
-            td { padding: 5px 8px; border-bottom: 1px solid #ddd; font-size: 9px; }
-            tr:nth-child(even) td { background: #f9f9f9; }
-            .total { font-weight: bold; margin-top: 10px; font-size: 11px; }
-            .page-break { page-break-before: always; }
-        </style>';
-
-        if ($tipo === 'todos') {
-            $html = '<html><head><meta charset="UTF-8">' . $style . '</head><body>';
-            $html .= '<h1>Reporte Unificado</h1>';
-            $html .= '<p class="fecha">Generado: ' . date('d/m/Y H:i') . '</p>';
-
-            $todos = [
-                'R. Clientes' => ['sql' => $sql_clientes, 'titulo' => 'Reporte de Clientes', 'headers' => ['Cliente', 'Teléfono', 'Correo', 'Pedidos', 'Total Gastado', 'Ticket Prom.', 'Última Compra'], 'campos' => ['nombre', 'telefono', 'correo', 'total_pedidos', 'total_gastado_f', 'ticket_prom_f', 'ultima_compra_f']],
-                'R. IVA' => ['sql' => $sql_iva, 'titulo' => 'Reporte de IVA', 'headers' => ['Período', 'Pedidos', 'Ventas Gravadas', 'Ventas Exentas', 'IVA Generado', 'Total Facturado'], 'campos' => ['mes', 'num_pedidos', 'ventas_g_f', 'ventas_e_f', 'iva_f', 'total_f']],
-                'Bitácora' => ['sql' => $sql_bitacora, 'titulo' => 'Bitácora del Sistema', 'headers' => ['Fecha', 'Acción', 'Descripción', 'Usuario'], 'campos' => ['fecha_f', 'accion', 'descripcion', 'usuario_nombre']],
-            ];
-
-            $idx = 0;
-            foreach ($todos as $clave => $conf) {
-                if ($idx > 0) $html .= '<div class="page-break"></div>';
-                $res = Database::query($conf['sql']);
-                $rows = Database::fetchAll($res);
-                $html .= '<h2>' . $conf['titulo'] . '</h2>';
-                $html .= '<table><thead><tr>';
-                foreach ($conf['headers'] as $h) $html .= "<th>$h</th>";
-                $html .= '</tr></thead><tbody>';
-                foreach ($rows as $r) {
-                    $r['total_gastado_f'] = 'Bs. ' . number_format($r['total_gastado'] ?? 0, 2);
-                    $r['ticket_prom_f'] = 'Bs. ' . number_format($r['ticket_promedio'] ?? 0, 2);
-                    $r['ultima_compra_f'] = isset($r['ultima_compra']) ? date('d/m/Y', strtotime($r['ultima_compra'])) : 'N/A';
-                    $r['ultima_accion_f'] = isset($r['ultima_accion']) ? date('d/m/Y H:i', strtotime($r['ultima_accion'])) : 'N/A';
-                    $r['fecha_f'] = isset($r['fecha']) ? date('d/m/Y H:i', strtotime($r['fecha'])) : 'N/A';
-                    $r['ventas_g_f'] = 'Bs. ' . number_format($r['ventas_gravadas'] ?? 0, 2);
-                    $r['ventas_e_f'] = 'Bs. ' . number_format($r['ventas_exentas'] ?? 0, 2);
-                    $r['iva_f'] = 'Bs. ' . number_format($r['iva_generado'] ?? 0, 2);
-                    $r['total_f'] = 'Bs. ' . number_format($r['total'] ?? 0, 2);
-                    $html .= '<tr>';
-                    foreach ($conf['campos'] as $c) {
-                        $val = htmlspecialchars($r[$c] ?? '');
-                        $html .= "<td>$val</td>";
-                    }
-                    $html .= '</tr>';
-                }
-                $html .= '</tbody></table>';
-                $html .= '<p class="total">Total: ' . count($rows) . ' registros</p>';
-                $idx++;
-            }
-
-            $html .= '</body></html>';
-
-        $dompdf = new Dompdf();
-            $dompdf->loadHtml($html);
-            $dompdf->setPaper('A4', 'landscape');
-            $dompdf->render();
-            $dompdf->stream("Reporte Unificado.pdf", ['Attachment' => false]);
-            exit();
-        }
-
-        $sql = $queries[$tipo] ?? null;
-        if (!$sql) {
+        $seleccion = ($tipo === 'todos') ? ['R. Clientes', 'R. IVA', 'Bitácora'] : (isset($reportes[$tipo]) ? [$tipo] : []);
+        if (empty($seleccion)) {
             header('Content-Type: text/plain');
             echo 'Tipo de reporte no válido.';
             exit();
         }
 
-        $res = Database::query($sql);
-        $rows = Database::fetchAll($res);
+        $titulo_doc = ($tipo === 'todos') ? 'Reporte Unificado' : $reportes[$tipo]['titulo'];
+        $html = '<html><head><meta charset="UTF-8"><style>
+            body{font-family:DejaVu Sans,sans-serif;font-size:10px;color:#111}
+            h1{font-size:16px;margin:0 0 4px}
+            h2{font-size:12px;margin:16px 0 6px;border-bottom:1px solid #333;padding-bottom:2px}
+            .meta{font-size:9px;color:#555;margin:0 0 12px}
+            table{width:100%;border-collapse:collapse;margin-top:6px}
+            th,td{border:1px solid #ccc;padding:5px 7px;text-align:left;font-size:9px}
+            th{background:#eee;font-weight:bold}
+            .total{font-weight:bold;margin-top:8px;font-size:10px}
+            .pb{page-break-before:always}
+        </style></head><body>';
+        $html .= "<h1>$titulo_doc</h1><p class=\"meta\">Generado: " . date('d/m/Y H:i') . '</p>';
 
-        $titulo = match ($tipo) {
-            'R. Clientes' => 'Reporte de Clientes',
-            'Bitácora' => 'Bitácora del Sistema',
-            'R. IVA' => 'Reporte de IVA',
-            'R. Perdidas' => 'Reporte de Perdidas',
-            default => 'Reporte'
-        };
-
-        $html = '<html><head><meta charset="UTF-8">' . $style . '</head><body>';
-        $html .= "<h1>$titulo</h1>";
-        $html .= '<p class="fecha">Generado: ' . date('d/m/Y H:i') . '</p>';
-        $html .= '<table><thead><tr>';
-
-        switch ($tipo) {
-            case 'R. Clientes':
-                $html .= '<th>Cliente</th><th>Teléfono</th><th>Correo</th><th>Pedidos</th><th>Total Gastado</th><th>Ticket Prom.</th><th>Última Compra</th>';
-                $html .= '</tr></thead><tbody>';
-                foreach ($rows as $r) {
-                    $html .= '<tr>';
-                    $html .= '<td>' . htmlspecialchars($r['nombre']) . '</td>';
-                    $html .= '<td>' . htmlspecialchars($r['telefono'] ?? '') . '</td>';
-                    $html .= '<td>' . htmlspecialchars($r['correo'] ?? '') . '</td>';
-                    $html .= '<td>' . $r['total_pedidos'] . '</td>';
-                    $html .= '<td>Bs. ' . number_format($r['total_gastado'], 2) . '</td>';
-                    $html .= '<td>Bs. ' . number_format($r['ticket_promedio'], 2) . '</td>';
-                    $html .= '<td>' . ($r['ultima_compra'] ? date('d/m/Y', strtotime($r['ultima_compra'])) : 'N/A') . '</td>';
-                    $html .= '</tr>';
-                }
-                break;
-
-            case 'Bitácora':
-                $html .= '<th>Fecha</th><th>Acción</th><th>Descripción</th><th>Usuario</th>';
-                $html .= '</tr></thead><tbody>';
-                foreach ($rows as $r) {
-                    $html .= '<tr>';
-                    $html .= '<td>' . date('d/m/Y H:i', strtotime($r['fecha'])) . '</td>';
-                    $html .= '<td>' . htmlspecialchars($r['accion']) . '</td>';
-                    $html .= '<td>' . htmlspecialchars($r['descripcion'] ?? '') . '</td>';
-                    $html .= '<td>' . htmlspecialchars($r['usuario_nombre']) . '</td>';
-                    $html .= '</tr>';
-                }
-                break;
-
-            case 'R. IVA':
-                $html .= '<th>Período</th><th>Pedidos</th><th>Ventas Gravadas</th><th>Ventas Exentas</th><th>IVA Generado</th><th>Total Facturado</th>';
-                $html .= '</tr></thead><tbody>';
-                foreach ($rows as $r) {
-                    $html .= '<tr>';
-                    $html .= '<td>' . htmlspecialchars($r['mes']) . '</td>';
-                    $html .= '<td>' . $r['num_pedidos'] . '</td>';
-                    $html .= '<td>Bs. ' . number_format($r['ventas_gravadas'], 2) . '</td>';
-                    $html .= '<td>Bs. ' . number_format($r['ventas_exentas'], 2) . '</td>';
-                    $html .= '<td>Bs. ' . number_format($r['iva_generado'], 2) . '</td>';
-                    $html .= '<td>Bs. ' . number_format($r['total'], 2) . '</td>';
-                    $html .= '</tr>';
-                }
-                break;
-
-            case 'R. Perdidas':
-                $html .= '<th>Producto</th><th>Cantidad</th><th>Motivo</th><th>Fecha</th>';
-                $html .= '</tr></thead><tbody>';
-                foreach ($rows as $r) {
-                    $html .= '<tr>';
-                    $html .= '<td>' . htmlspecialchars($r['prod_nombre']) . '</td>';
-                    $html .= '<td style="text-align:center;">' . intval($r['cantidad']) . ' uds</td>';
-                    $html .= '<td>' . htmlspecialchars($r['motivo']) . '</td>';
-                    $html .= '<td>' . htmlspecialchars($r['fecha_fmt']) . '</td>';
-                    $html .= '</tr>';
-                }
-                break;
+        foreach ($seleccion as $idx => $clave) {
+            $conf = $reportes[$clave];
+            $rows = Database::fetchAll(Database::query(self::getQueryForVista($clave)['sql']));
+            if ($idx > 0) $html .= '<div class="pb"></div>';
+            if ($tipo === 'todos') $html .= '<h2>' . $conf['titulo'] . '</h2>';
+            $html .= '<table><thead><tr>';
+            foreach ($conf['headers'] as $h) $html .= "<th>$h</th>";
+            $html .= '</tr></thead><tbody>';
+            foreach ($rows as $r) {
+                $html .= '<tr>';
+                foreach (($conf['fila'])($r) as $v) $html .= '<td>' . htmlspecialchars((string)$v) . '</td>';
+                $html .= '</tr>';
+            }
+            $html .= '</tbody></table><p class="total">Total de registros: ' . count($rows) . '</p>';
         }
-
-        $html .= '</tbody></table>';
-        $html .= '<p class="total">Total de registros: ' . count($rows) . '</p>';
         $html .= '</body></html>';
 
         $dompdf = new Dompdf();
         $dompdf->loadHtml($html);
         $dompdf->setPaper('A4', 'landscape');
         $dompdf->render();
-        $dompdf->stream("$titulo.pdf", ['Attachment' => false]);
+        $dompdf->stream("$titulo_doc.pdf", ['Attachment' => false]);
         exit();
     }
 }

@@ -1,15 +1,18 @@
 <?php
+// ============================================================
+// MODULO: MODELO DE DOCUMENTOS (Tabla: documents)
+// ============================================================
 
 class Documento {
     public static function getById(int $id) {
-        $res = Database::query("SELECT * FROM documentos WHERE id = ?", [$id]);
+        $res = Database::query("SELECT * FROM documents WHERE id = ?", [$id]);
         return Database::fetch($res);
     }
 
     public static function create(array $data) {
         Database::query(
-            "INSERT INTO documentos (id_contacto, nombre_archivo, archivo_real, tipo, id_usuario, estado)
-             VALUES (?, ?, ?, ?, ?, 'Disponible')",
+            "INSERT INTO documents (contact_id, file_name, stored_file, type, user_id, status)
+            VALUES (?, ?, ?, ?, ?, 'Activo')",
             [
                 $data['id_contacto'] ?? null,
                 $data['nombre_archivo'],
@@ -22,23 +25,6 @@ class Documento {
     }
 
     public static function delete(int $id) {
-        Database::query("UPDATE documentos SET estado = 'Papelera' WHERE id = ?", [$id]);
-    }
-
-    public static function eliminarPermanente(int $id) {
-        $doc = self::getById($id);
-        if ($doc) {
-            $archivo = $doc['archivo_real'];
-            $rutas = [
-                __DIR__ . '/../../public/uploads/documentos/' . $archivo,
-                __DIR__ . '/../../public/uploads/facturas_generadas/' . $archivo,
-            ];
-            foreach ($rutas as $ruta) {
-                if (file_exists($ruta)) {
-                    @unlink($ruta);
-                }
-            }
-        }
-        Database::query("DELETE FROM documentos WHERE id = ?", [$id]);
+        Database::query("UPDATE documents SET status = 'Inactivo' WHERE id = ?", [$id]);
     }
 }

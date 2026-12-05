@@ -5,13 +5,10 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Teke'fritos</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&family=Outfit:wght@700;800;900&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="public/css/estilos.css">
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css">
-    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
-    <link rel="icon" type="image/webp" href="data:image/webp;base64,<?php echo base64_encode(file_get_contents(__DIR__ . '/../img/Logo.webp')); ?>">
+    <link rel="stylesheet" href="public/css/estilos.css?v=3">
+    <link rel="stylesheet" href="public/vendor/bootstrap-icons/bootstrap-icons.min.css">
+    <link href="public/vendor/bootstrap/css/bootstrap.min.css" rel="stylesheet">
+    <link rel="icon" type="image/webp" href="data:image/webp;base64,<?php echo base64_encode(file_get_contents(__DIR__ . '/../img/logo-circular.webp')); ?>">
 </head>
 
 <body class="body-custom">
@@ -22,7 +19,7 @@ BARRA SUPERIOR Y NAVEGACION
     <header class="barra-superior navbar-landing-unificada">
         <div class="logo-contenedor">
             <a href="index.php" class="logo-enlace">
-                <img src="public/img/Logo.webp" alt="Teke'fritos" class="logo-imagen">
+                <img src="public/img/logo-circular.webp" alt="Teke'fritos" class="logo-imagen">
             </a>
         </div>
 
